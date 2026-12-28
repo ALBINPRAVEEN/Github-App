@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore public GitHub profiles and repository insights in a clean, responsive dashboard.">
+  <meta name="theme-color" content="#f6f6f8">
+  <title>GitHub Explorer — Alby</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside>
+      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">&lt;/&gt;</span><span>GitHub Explorer<small>BY ALBY</small></span></a>
+      <form class="search" id="profile-search">
+        <label class="sr-only" for="username">GitHub username</label>
+        <span aria-hidden="true">⌕</span>
+        <input id="username" name="username" placeholder="Search username" value="ALBINPRAVEEN" autocomplete="off" required maxlength="39">
+        <button class="search-button" aria-label="Search GitHub profile" type="submit">→</button>
+      </form>
+      <div id="profile" class="profile" hidden>
+        <img class="avatar" id="avatar" alt="" width="132" height="132" referrerpolicy="no-referrer">
+        <h1 id="name"></h1>
+        <p id="handle"></p>
+        <p id="bio" class="bio" hidden></p>
+        <p class="date" id="joined"></p>
+        <a class="button" id="profile-link" target="_blank" rel="noopener noreferrer">View GitHub profile ↗</a>
+      </div>
+      <div id="side-detail" class="side-detail" hidden>
+        <div><span>Public repositories</span><strong id="side-repos"></strong></div>
+        <div><span>Following</span><strong id="following"></strong></div>
+        <div><span>Original repositories loaded</span><strong id="own"></strong></div>
+      </div>
+      <footer class="side-footer">Public GitHub data · No sign-in required<br><a href="https://albinpraveen.com/" target="_blank" rel="noopener noreferrer">Albin Praveen</a></footer>
+    </aside>
+    <main>
+      <header class="top">
+        <div><h2>Developer overview</h2><p id="subtitle">Explore public profiles and repositories</p></div>
+        <div class="theme" role="group" aria-label="Color theme">
+          <button id="light-theme" type="button" aria-pressed="true">☀ Light</button>
+          <button id="dark-theme" type="button" aria-pressed="false">☾ Dark</button>
+        </div>
+      </header>
+      <div class="notice" id="status" role="status" aria-live="polite">Loading GitHub profile…</div>
+      <div class="error notice" id="error" role="alert" hidden><span id="error-text"></span> <button id="retry" type="button">Retry</button></div>
+      <div id="dashboard" hidden>
+        <section class="metrics" id="metrics" aria-label="Profile statistics"></section>
+        <div class="section-heading"><h2>Repository insights</h2><span>Original repositories</span></div>
+        <div class="insights">
+          <section class="panel">
+            <h3>Top languages</h3><p class="desc">Primary language by repository count</p>
+            <div class="language-body"><div class="donut" id="donut" aria-hidden="true"><div class="donut-center"><strong id="languages-total"></strong><small>repositories</small></div></div><div class="legend" id="legend"></div></div>
+          </section>
+          <section class="panel">
+            <h3>Repository breakdown</h3><p class="desc">Public projects and engagement</p>
+            <div class="activity-grid" id="activity"></div>
+          </section>
+        </div>
+        <div class="section-heading repo-heading">
+          <h2>Repositories</h2>
+          <div class="controls">
+            <label class="sr-only" for="repo-filter">Search repositories</label>
+            <input id="repo-filter" class="control" placeholder="Search repos" type="search">
+            <label class="sr-only" for="repo-type">Repository type</label>
+            <select id="repo-type" class="control"><option value="original">Original</option><option value="all">All repos</option><option value="forks">Forks</option></select>
+            <label class="sr-only" for="repo-sort">Sort repositories</label>
+            <select id="repo-sort" class="control"><option value="updated">Updated</option><option value="stars">Most stars</option><option value="forks">Most forks</option><option value="name">Name A–Z</option></select>
+          </div>
+        </div>
+        <p class="result-count" id="repo-count" aria-live="polite"></p>
+        <div class="repo-grid" id="repos"></div>
+        <button type="button" id="show-more" class="more" hidden>Show more repositories</button>
+        <p id="scope" class="caption">Statistics include original public repositories only. Fork counts are shown separately.</p>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

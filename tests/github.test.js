@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { validUsername, safeGithubUrl, loadProfile, summarize, filterRepos } from '../site/github.js';
+
+const repo = (id, name, language, stars, forks, fork = false) => ({
+  id, name, language, stargazers_count: stars, forks_count: forks, fork, updated_at: '2026-01-01T00:00:00Z'
+});
+const sample = [repo(1, 'alpha', 'CSS', 5, 1), repo(2, 'beta', 'Python', 12, 3), repo(3, 'gamma', null, 0, 0), repo(4, 'delta', 'Python', 99, 9, true)];
+const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
+
+test('username validation rejects paths and malformed values', () => {
+  for (const name of ['albin-praveen', 'octocat', 'A', 'a'.repeat(39)]) assert.equal(validUsername(name), true);
+  for (const name of ['-a', 'a-', 'a--b', 'a/b', 'a?b', '', 'a'.repeat(40)]) assert.equal(validUsername(name), false);
+});
+test('only safe HTTPS GitHub links are accepted', () => {
+  assert.equal(safeGithubUrl('https://github.com/a/b'), 'https://github.com/a/b');
+  assert.equal(safeGithubUrl('javascript:alert(1)'), null);
+  assert.equal(safeGithubUrl('https://github.com.evil.test/'), null);
+  assert.equal(safeGithubUrl('https://avatars.githubusercontent.com/u/1', true), 'https://avatars.githubusercontent.com/u/1');
+  assert.equal(safeGithubUrl('https://github.com:444/a'), null);
+});
+test('insights exclude forks from language, star and received-fork totals', () => {
+  const result = summarize(sample);
+  assert.equal(result.original, 3); assert.equal(result.forked, 1);
+  assert.equal(result.stars, 17); assert.equal(result.forks, 4);
+  assert.equal(result.languages.reduce((sum, [, count]) => sum + count, 0), 3);
+});
+test('language ranking groups remaining languages', () => {
+  const result = summarize(Array.from({ length: 10 }, (_, i) => repo(i, 'repo-' + i, 'language-' + i, 0, 0)));
+  assert.deepEqual(result.languages.at(-1), ['Other', 5]);
+  assert.deepEqual(summarize([]), { original: 0, forked: 0, stars: 0, forks: 0, languages: [] });
+});
+test('search, sorting and fork filters work without mutating source', () => {
+  assert.deepEqual(filterRepos(sample, 'Python', 'all', 'stars').map(r => r.name), ['delta', 'beta']);
+  assert.deepEqual(filterRepos(sample, '', 'forks').map(r => r.name), ['delta']);
+  assert.deepEqual(filterRepos(sample, '', 'original', 'name').map(r => r.name), ['alpha', 'beta', 'gamma']);
+  assert.equal(sample[0].name, 'alpha');
+});
+test('pagination loads all available public repositories', async () => {
+  const calls = [];
+  const fetcher = async url => {
+    calls.push(url);
+    if (!url.includes('/repos?')) return json({ login: 'octocat', public_repos: 101 });
+    const page = new URL(url).searchParams.get('page');
+    return json(Array.from({ length: page === '1' ? 100 : 1 }, (_, i) => repo((Number(page)-1)*100+i, 'repo-' + i, 'CSS', 0, 0)));
+  };
+  const result = await loadProfile('octocat', { fetcher });
+  assert.equal(calls.length, 3); assert.equal(result.repos.length, 101); assert.equal(result.partial, false);
+});
+test('pagination caps at 1000 and identifies partial data', async () => {
+  let page = 0;
+  const fetcher = async url => !url.includes('/repos?') ? json({ login: 'octocat', public_repos: 1200 }) :
+    json(Array.from({ length: 100 }, (_, i) => repo(page++ * 100 + i, 'repo-' + i, 'CSS', 0, 0)));
+  const result = await loadProfile('octocat', { fetcher });
+  assert.equal(result.repos.length, 1000); assert.equal(result.partial, true);
+});
+test('missing profiles, rate limits and offline requests report errors', async () => {
+  await assert.rejects(loadProfile('octocat', { fetcher: async () => json({}, 404) }), /not found/);
+  await assert.rejects(loadProfile('octocat', { fetcher: async () => json({}, 403) }), /limited public API/);
+  await assert.rejects(loadProfile('octocat', { fetcher: async () => { throw new Error('offline'); } }), /Unable to connect/);
+});
