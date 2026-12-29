@@ -3,5 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test", "dev": "npx --yes serve site" }
+  "scripts": {
+    "test": "node --check site/app.js && node --test",
+    "dev": "npx --yes serve site"
+  }
 }

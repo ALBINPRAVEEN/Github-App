@@ -88,8 +88,49 @@ export function filterRepos(repos, query = '', kind = 'original', sort = 'update
   const sorts = {
     stars: (a, b) => b.stargazers_count - a.stargazers_count,
     forks: (a, b) => b.forks_count - a.forks_count,
+    issues: (a,b) => (b.open_issues_count||0)-(a.open_issues_count||0),
+    pushed: (a,b) => String(b.pushed_at||'').localeCompare(String(a.pushed_at||'')),
     name: (a, b) => a.name.localeCompare(b.name),
     updated: (a, b) => String(b.updated_at).localeCompare(String(a.updated_at)),
   };
   return matches.sort((a, b) => (sorts[sort] || sorts.updated)(a, b) || a.name.localeCompare(b.name));
+}
+
+export function validRepoName(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(value) && value !== '.' && value !== '..';
+}
+export async function loadRepoDetail(owner, repo, {signal, fetcher=fetch}={}) {
+  if (!validUsername(owner) || !validRepoName(repo)) throw new GitHubError('Invalid repository identifier.',400);
+  const path='/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repo);
+  const [languages,commits,releases]=await Promise.allSettled([
+    request(path+'/languages',signal,fetcher),request(path+'/commits?per_page=5',signal,fetcher),request(path+'/releases?per_page=3',signal,fetcher)
+  ]);
+  const value=(r,def)=>r.status==='fulfilled'?r.value:def;
+  return {languages:value(languages,{}),commits:value(commits,[]),releases:value(releases,[]),errors:[['languages',languages],['commits',commits],['releases',releases]].filter(([,r])=>r.status==='rejected').map(([name,r])=>({name,message:r.reason?.message||'Unavailable'}))};
+}
+export async function loadEvents(username,{signal,fetcher=fetch}={}) {
+  if(!validUsername(username))throw new GitHubError('Enter a valid GitHub username.',400);
+  const events=await request('/users/'+encodeURIComponent(username)+'/events/public?per_page=100',signal,fetcher);
+  if(!Array.isArray(events))throw new GitHubError('Unexpected public activity response.',502);
+  return events;
+}
+export function repoPulse(repos,days=90,now=new Date()) {
+  const start=new Date(now);start.setUTCHours(0,0,0,0);start.setUTCDate(start.getUTCDate()-days+1);
+  const counts=Array.from({length:days},(_,i)=>{const d=new Date(start);d.setUTCDate(d.getUTCDate()+i);return {date:d.toISOString().slice(0,10),count:0};});
+  const byDate=new Map(counts.map(x=>[x.date,x]));
+  for(const r of repos){const d=new Date(r.pushed_at);if(!Number.isNaN(d.getTime())&&byDate.has(d.toISOString().slice(0,10)))byDate.get(d.toISOString().slice(0,10)).count++;}
+  return counts;
+}
+export function filterAdvanced(repos,{query='',kind='original',sort='updated',language='all',status='all',saved=[],onlySaved=false}={}) {
+  const subset=repos.filter(r=>(language==='all'||(r.language||'Unclassified')===language)&&(status==='all'||(status==='archived'?r.archived===true:!r.archived))&&(!onlySaved||saved.includes(String(r.id))));
+  return filterRepos(subset,query,kind,sort);
+}
+export function languageBreakdown(languages) {
+  const entries=Object.entries(languages||{}).filter(([k,v])=>typeof k==='string'&&Number.isFinite(v)&&v>0).sort((a,b)=>b[1]-a[1]);
+  const total=entries.reduce((s,[,n])=>s+n,0);
+  return entries.map(([name,bytes])=>({name,bytes,percent:total?bytes/total*100:0}));
+}
+export function exportReposCsv(repos) {
+  const cell=value=>{let s=String(value??'');if(/^[\s]*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
+  return [['name','description','language','stars','forks','open_issues_and_prs','archived','last_push','url'],...repos.map(r=>[r.name,r.description,r.language,r.stargazers_count,r.forks_count,r.open_issues_count,r.archived,r.pushed_at,safeGithubUrl(r.html_url)||''])].map(row=>row.map(cell).join(',')).join('\r\n');
 }

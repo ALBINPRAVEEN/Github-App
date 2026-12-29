@@ -59,3 +59,20 @@ test('missing profiles, rate limits and offline requests report errors', async (
   await assert.rejects(loadProfile('octocat', { fetcher: async () => json({}, 403) }), /limited public API/);
   await assert.rejects(loadProfile('octocat', { fetcher: async () => { throw new Error('offline'); } }), /Unable to connect/);
 });
+
+test('advanced filters, pulse dates and CSV export are accurate and safe', async () => {
+ const {filterAdvanced,repoPulse,exportReposCsv,languageBreakdown}=await import('../site/github.js');
+ const data=[{...sample[0],language:'CSS',archived:true,pushed_at:'2026-12-28T12:00:00Z',description:'=HYPERLINK("bad")'},{...sample[1],language:'Python',archived:false,pushed_at:'2026-12-27T11:00:00Z'}];
+ assert.equal(filterAdvanced(data,{kind:'all',language:'CSS',status:'archived'}).length,1);
+ assert.equal(filterAdvanced(data,{kind:'all',saved:[String(data[1].id)],onlySaved:true}).length,1);
+ const pulse=repoPulse(data,3,new Date('2026-12-28T18:00:00Z'));assert.deepEqual(pulse.map(x=>x.count),[0,1,1]);
+ assert.match(exportReposCsv(data),/"'=HYPERLINK/);assert.equal(languageBreakdown({CSS:20,JavaScript:80})[0].percent,80);
+});
+test('repository details are constrained to validated endpoints and partial failures remain usable',async()=>{
+ const {loadRepoDetail,loadEvents}=await import('../site/github.js');
+ const calls=[];
+ const fetcher=async url=>{calls.push(url);return url.includes('languages')?json({JavaScript:100}):url.includes('commits')?json({},404):json([]);};
+ const detail=await loadRepoDetail('octocat','hello-world',{fetcher});assert.equal(detail.languages.JavaScript,100);assert.deepEqual(detail.commits,[]);assert.equal(detail.errors[0].name,'commits');assert.equal(calls.length,3);
+ await assert.rejects(loadRepoDetail('octocat','../bad',{fetcher}),/Invalid repository/);
+ await assert.rejects(loadEvents('../bad',{fetcher}),/valid GitHub/);
+});

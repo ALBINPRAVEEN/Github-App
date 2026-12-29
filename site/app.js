@@ -1,11 +1,20 @@
-import { DEFAULT_USER, validUsername, loadProfile, summarize, filterRepos, safeGithubUrl } from './github.js';
+import { DEFAULT_USER, validUsername, loadProfile, summarize, filterRepos, safeGithubUrl, filterAdvanced, repoPulse, exportReposCsv, languageBreakdown, loadRepoDetail, loadEvents } from './github.js';
 
 const $ = id => document.getElementById(id);
 const number = value => Number(value || 0).toLocaleString('en-CA');
 const COLORS = ['#587dee', '#55c5ad', '#e2b34e', '#ed8b8c', '#a78be1', '#8797b0'];
 const PAGE_SIZE = 8;
 const state = { data: null, limit: PAGE_SIZE, controller: null };
-const cache = new Map();
+const cache = new Map(), detailCache = new Map();
+let detailController, eventController, compareController;
+let favorites=[];
+try { favorites=JSON.parse(localStorage.getItem('github-explorer-saved')||'[]'); if(!Array.isArray(favorites)) favorites=[]; }catch{}
+function toggleSaved(id){const key=String(id);favorites=favorites.includes(key)?favorites.filter(i=>i!==key):[...favorites,key];try{localStorage.setItem('github-explorer-saved',JSON.stringify(favorites));}catch{}renderRepos();}
+function matches(){return filterAdvanced(state.data?.repos||[],{query:$('repo-filter').value,kind:$('repo-type').value,sort:$('repo-sort').value,language:$('language-filter').value,status:$('status-filter').value,saved:favorites,onlySaved:$('saved-filter').checked});}
+function dateOnly(value){const d=new Date(value);return Number.isNaN(d.getTime())?'—':d.toISOString().slice(0,10);}
+function action(text,fn,aria){const b=element('button','small-button',text);b.type='button';if(aria)b.setAttribute('aria-label',aria);b.addEventListener('click',fn);return b;}
+function safeLink(url,text){const href=safeGithubUrl(url);if(!href)return element('span','',text);const a=element('a','detail-link',text);a.href=href;a.target='_blank';a.rel='noopener noreferrer';return a;}
+
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -59,7 +68,12 @@ function renderProfile() {
   setText('side-repos', number(profile.public_repos));
   setText('following', number(profile.following));
   setText('own', number(stats.original));
-  $('profile').hidden = $('side-detail').hidden = false;
+  $('profile').hidden = $('side-detail').hidden = $('profile-tools').hidden = false;
+  setText('banner-name', profile.name || profile.login);
+  setText('banner-text', '@'+profile.login+' · '+(profile.location||'GitHub developer')+' · '+number(profile.public_repos)+' public repositories');
+  const languages=[...new Set(repos.map(r=>r.language||'Unclassified'))].sort();
+  $('language-filter').replaceChildren(new Option('All languages','all'),...languages.map(l=>new Option(l,l)));
+  renderPulse(repos);
   setText('subtitle', 'Public profile insights · ' + profile.login);
   $('metrics').replaceChildren(
     metric('Public repos', profile.public_repos, 'All public repositories', '▤'),
@@ -103,37 +117,35 @@ function renderProfile() {
 
 function renderRepos() {
   if (!state.data) return;
-  const matches = filterRepos(state.data.repos, $('repo-filter').value, $('repo-type').value, $('repo-sort').value);
-  const visible = matches.slice(0, state.limit);
+  const results = matches();
+  const visible = results.slice(0, state.limit);
   const cards = visible.map(repo => {
-    const url = safeGithubUrl(repo.html_url);
-    const card = element(url ? 'a' : 'article', 'repo');
-    if (url) { card.href = url; card.target = '_blank'; card.rel = 'noopener noreferrer'; }
-    const top = element('div', 'repo-top');
-    top.append(element('strong', '', repo.name), element('span', '', '↗'));
-    const info = element('div', 'repo-info'), lang = element('span', 'language');
-    lang.append(element('i'), document.createTextNode(repo.language || 'Unclassified'));
-    const updated = new Date(repo.updated_at);
-    info.append(lang, element('span', '', '☆ ' + number(repo.stargazers_count)),
-      element('span', '', '⑂ ' + number(repo.forks_count)), element('span', '', Number.isNaN(updated.getTime()) ? '' : updated.toISOString().slice(0, 10)));
-    const description = element('p', '', repo.description || 'No repository description');
-    if (repo.description) description.title = repo.description;
-    card.append(top, description, info);
+    const card = element('article','repo');
+    const top=element('div','repo-top');const heading=element('button','repo-name',repo.name);heading.type='button';heading.setAttribute('aria-label','Explore '+repo.name);heading.addEventListener('click',()=>openRepo(repo));
+    const bookmark=action(favorites.includes(String(repo.id))?'★':'☆',()=>toggleSaved(repo.id),(favorites.includes(String(repo.id))?'Unsave ':'Save ')+repo.name);
+    bookmark.className='save-button'+(favorites.includes(String(repo.id))?' saved':'');top.append(heading,bookmark);
+    const badges=element('div','repo-badges');badges.append(element('span','repo-badge',repo.fork?'Fork':'Original'));if(repo.archived)badges.append(element('span','repo-badge archived','Archived'));if(repo.license?.spdx_id&&repo.license.spdx_id!=='NOASSERTION')badges.append(element('span','repo-badge',repo.license.spdx_id));
+    const info=element('div','repo-info'),lang=element('span','language');lang.append(element('i'),document.createTextNode(repo.language||'Unclassified'));info.append(lang,element('span','','☆ '+number(repo.stargazers_count)),element('span','','⑂ '+number(repo.forks_count)),element('span','',''+number(repo.open_issues_count)+' open'));
+    const description=element('p','',repo.description||'No repository description');if(repo.description)description.title=repo.description;
+    const bottom=element('div','repo-bottom');bottom.append(element('span','','Pushed '+dateOnly(repo.pushed_at)),action('Insights →',()=>openRepo(repo),'Repository insights for '+repo.name),safeLink(repo.html_url,'GitHub ↗'));
+    card.append(top,badges,description,info,bottom);
     return card;
   });
   $('repos').replaceChildren(...(cards.length ? cards : [element('p', 'notice', 'No matching repositories.')]));
-  setText('repo-count', 'Showing ' + number(visible.length) + ' of ' + number(matches.length) + ' repositories');
-  $('show-more').hidden = visible.length >= matches.length;
+  setText('repo-count', 'Showing ' + number(visible.length) + ' of ' + number(results.length) + ' repositories');
+  $('show-more').hidden = visible.length >= results.length;
 }
 
 async function search(username, { updateUrl = true, refresh = false } = {}) {
   const value = username.trim();
-  state.controller?.abort();
+  state.controller?.abort(); detailController?.abort(); eventController?.abort(); compareController?.abort();
+  $('repo-dialog').close(); $('compare-dialog').close();
+  $('events').replaceChildren(); $('load-events').disabled=false;
   const controller = new AbortController();
   state.controller = controller;
   $('error').hidden = true;
   $('status').hidden = false;
-  $('dashboard').hidden = $('profile').hidden = $('side-detail').hidden = true;
+  $('dashboard').hidden = $('profile').hidden = $('side-detail').hidden = $('profile-tools').hidden = true;
   state.data = null;
   $('username').value = value;
   setText('status', 'Loading ' + value + '…');
@@ -149,7 +161,7 @@ async function search(username, { updateUrl = true, refresh = false } = {}) {
     state.limit = PAGE_SIZE;
     $('repo-filter').value = '';
     $('repo-type').value = 'original';
-    $('repo-sort').value = 'updated';
+    $('repo-sort').value = 'updated'; $('status-filter').value='all'; $('saved-filter').checked=false;
     $('username').value = data.profile.login;
     renderProfile();
     $('status').hidden = true;
@@ -169,10 +181,75 @@ async function search(username, { updateUrl = true, refresh = false } = {}) {
 
 $('profile-search').addEventListener('submit', event => { event.preventDefault(); search($('username').value); });
 $('retry').addEventListener('click', () => search($('username').value, { refresh: true }));
-for (const id of ['repo-filter', 'repo-type', 'repo-sort']) {
+for (const id of ['repo-filter', 'repo-type', 'repo-sort','language-filter','status-filter','saved-filter']) {
   $(id).addEventListener(id === 'repo-filter' ? 'input' : 'change', () => { state.limit = PAGE_SIZE; renderRepos(); });
 }
 $('show-more').addEventListener('click', () => { state.limit += PAGE_SIZE; renderRepos(); });
+
+function renderPulse(repos){
+  const pulse=repoPulse(repos);setText('pulse-total',number(pulse.reduce((s,x)=>s+x.count,0)));
+  $('pulse').replaceChildren(...pulse.map(day=>{const el=element('div','pulse-cell');el.dataset.level=String(Math.min(4,day.count));el.title=day.date+' · '+day.count+' repos last pushed';el.setAttribute('aria-label',el.title);return el;}));
+}
+function eventLabel(type){
+  return ({PushEvent:'Pushed to repository',PullRequestEvent:'Pull request',IssuesEvent:'Issue',IssueCommentEvent:'Issue comment',CreateEvent:'Created',DeleteEvent:'Deleted',WatchEvent:'Starred',ForkEvent:'Forked',ReleaseEvent:'Released',PublicEvent:'Made public'})[type]||'Public event';
+}
+$('load-events').addEventListener('click',async()=>{
+  if(!state.data)return;eventController?.abort();const c=new AbortController();eventController=c;
+  $('load-events').disabled=true;$('events').replaceChildren(element('p','desc','Loading public events…'));
+  try{const events=await loadEvents(state.data.profile.login,{signal:c.signal});if(c.signal.aborted)return;
+    const rows=events.slice(0,15).map(e=>{const row=element('div','event-row');const left=element('div');left.append(element('strong','',eventLabel(e.type)),element('small','',e.repo?.name||'Repository'));row.append(left,element('span','',dateOnly(e.created_at)));return row;});
+    $('events').replaceChildren(...(rows.length?rows:[element('p','desc','No recent public events returned.')]));
+    if(events.length>15)$('events').append(element('p','desc','Showing 15 of '+events.length+' events returned by GitHub.'));
+  }catch(error){if(!c.signal.aborted)$('events').replaceChildren(element('p','desc',error.message));}finally{if(!c.signal.aborted)$('load-events').disabled=false;}
+});
+async function openRepo(repo){
+  const dialog=$('repo-dialog'),content=$('repo-detail-content');detailController?.abort();const c=new AbortController();detailController=c;
+  setText('repo-title',repo.name);setText('repo-description',repo.description||'No repository description');
+  const stats=element('div','detail-stats');for(const [label,value] of [['Stars',number(repo.stargazers_count)],['Forks',number(repo.forks_count)],['Open issues & PRs',number(repo.open_issues_count)],['Default branch',repo.default_branch||'—']]){const m=element('div','');m.append(element('small','',label),element('strong','',value));stats.append(m);}
+  const links=element('div','dialog-links');links.append(safeLink(repo.html_url,'Open repository ↗'),safeLink(repo.html_url+'/issues','Issues ↗'),safeLink(repo.html_url+'/pulls','Pull requests ↗'));
+  const body=element('div','detail-body');body.append(element('p','desc','Loading languages, commits and releases…'));
+  content.replaceChildren(stats,links,body);if(!dialog.open)dialog.showModal();
+  try{
+    const key=state.data.profile.login+'/'+repo.name,cached=detailCache.get(key);
+    const data=cached&&Date.now()-cached.time<300000?cached.data:await loadRepoDetail(state.data.profile.login,repo.name,{signal:c.signal});
+    if(c.signal.aborted)return;detailCache.set(key,{data,time:Date.now()});if(detailCache.size>10)detailCache.delete(detailCache.keys().next().value);
+    body.replaceChildren();
+    const lang=element('section','detail-section');lang.append(element('h3','','Code language breakdown'));
+    const ranked=languageBreakdown(data.languages);if(!ranked.length)lang.append(element('p','desc','No language data available.'));
+    for(const entry of ranked.slice(0,12)){const row=element('div','detail-language');const text=element('div','');text.append(element('span','',entry.name),element('strong','',entry.percent.toFixed(1)+'%'));const bar=element('div','detail-bar');const fill=element('span');fill.style.width=entry.percent+'%';bar.append(fill);row.append(text,bar);lang.append(row);}
+    body.append(lang);
+    const commits=element('section','detail-section');commits.append(element('h3','','Latest commits'));
+    for(const x of (Array.isArray(data.commits)?data.commits:[])){const row=element('div','detail-row');const label=String(x.commit?.message||'Commit').split('\n')[0];row.append(safeLink(x.html_url,label),element('small','',dateOnly(x.commit?.author?.date)+' · '+String(x.sha||'').slice(0,7)));commits.append(row);}
+    if(!data.commits?.length)commits.append(element('p','desc','No recent commits returned.'));body.append(commits);
+    const releases=element('section','detail-section');releases.append(element('h3','','Recent releases'));
+    for(const x of (Array.isArray(data.releases)?data.releases:[])){const row=element('div','detail-row');row.append(safeLink(x.html_url,x.name||x.tag_name||'Release'),element('small','',dateOnly(x.published_at)));releases.append(row);}
+    if(!data.releases?.length)releases.append(element('p','desc','No public releases returned.'));body.append(releases);
+    if(data.errors.length)body.append(element('p','desc','Some sections are unavailable: '+data.errors.map(r=>r.name).join(', ')+'.'));
+  }catch(error){if(!c.signal.aborted)body.replaceChildren(element('p','desc',error.message));}
+}
+$('repo-close').addEventListener('click',()=>$('repo-dialog').close());$('repo-dialog').addEventListener('close',()=>detailController?.abort());
+$('compare-open').addEventListener('click',()=>{$('compare-content').replaceChildren();$('compare-user').value='';$('compare-dialog').showModal();});
+$('compare-close').addEventListener('click',()=>$('compare-dialog').close());$('compare-dialog').addEventListener('close',()=>compareController?.abort());
+$('compare-form').addEventListener('submit',async e=>{
+  e.preventDefault();const username=$('compare-user').value.trim();const content=$('compare-content');compareController?.abort();const c=new AbortController();compareController=c;content.replaceChildren(element('p','desc','Loading comparison…'));
+  try{
+    const cached=cache.get(username.toLowerCase()),other=cached&&Date.now()-cached.time<300000?cached.data:await loadProfile(username,{signal:c.signal});if(c.signal.aborted)return;
+    const current=state.data;const stats=[summarize(current.repos),summarize(other.repos)];
+    const grid=element('div','compare-grid');
+    for(const data of [current,other]){const card=element('div','compare-person');const img=element('img');img.src=safeGithubUrl(data.profile.avatar_url,true)||'./favicon.svg';img.alt='';img.referrerPolicy='no-referrer';card.append(img,element('strong','',data.profile.login));grid.append(card);}
+    for(const [label,v1,v2] of [['Followers',current.profile.followers,other.profile.followers],['Public repos',current.profile.public_repos,other.profile.public_repos],['Original repos loaded',stats[0].original,stats[1].original],['Stars on loaded originals',stats[0].stars,stats[1].stars],['Forks of loaded originals',stats[0].forks,stats[1].forks]]){
+      const line=element('div','compare-row');line.append(element('strong','',number(v1)),element('span','',label),element('strong','',number(v2)));grid.append(line);
+    }
+    content.replaceChildren(grid,element('p','desc','Public data only. Repository insights reflect the loaded portion of each account.'));
+  }catch(error){if(!c.signal.aborted)content.replaceChildren(element('p','desc',error.message));}
+});
+$('copy-profile').addEventListener('click',async()=>{
+ try{const url=new URL(location.href);url.searchParams.set('user',state.data.profile.login);await navigator.clipboard.writeText(url.href);setText('copy-profile','Copied!');setTimeout(()=>setText('copy-profile','Copy profile link'),2000);}catch{setText('copy-profile','Copy unavailable');}
+});
+$('refresh-profile').addEventListener('click',()=>search($('username').value,{refresh:true}));
+$('export-repos').addEventListener('click',()=>{
+ if(!state.data)return;const url=URL.createObjectURL(new Blob([exportReposCsv(matches())],{type:'text/csv;charset=utf-8'}));const link=element('a');link.href=url;link.download=state.data.profile.login+'-repositories.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
 
 const initial = new URLSearchParams(location.search).get('user') || DEFAULT_USER;
 search(initial, { updateUrl: false });
