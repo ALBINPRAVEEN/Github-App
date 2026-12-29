@@ -1,6 +1,6 @@
 # GitHub Explorer
 
-A modern, responsive GitHub profile and repository intelligence dashboard. Search public GitHub accounts without sign-in, compare profiles, filter and save repositories, inspect language bytes, commits and releases, view recent public events, see repository push-date activity, and export the filtered view as CSV.
+A modern, responsive GitHub profile and repository intelligence dashboard. Search public GitHub accounts without sign-in, compare profiles, filter and save repositories, inspect language bytes, commits and releases, view recent public events, see repository push-date activity, and export the filtered view as CSV. Color-coded metrics, consistent language colors, clickable language filters, keyboard-navigable push dates, and responsive light and dark themes make the information easy to explore.
 
 ## Development
 

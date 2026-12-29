@@ -134,3 +134,21 @@ export function exportReposCsv(repos) {
   const cell=value=>{let s=String(value??'');if(/^[\s]*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
   return [['name','description','language','stars','forks','open_issues_and_prs','archived','last_push','url'],...repos.map(r=>[r.name,r.description,r.language,r.stargazers_count,r.forks_count,r.open_issues_count,r.archived,r.pushed_at,safeGithubUrl(r.html_url)||''])].map(row=>row.map(cell).join(',')).join('\r\n');
 }
+
+// Stable language accents shared by summary charts, project cards and code charts.
+const languageColors = new Map(Object.entries({
+  JavaScript: '#e9a422', TypeScript: '#3985dd', Python: '#3f94ca', HTML: '#e66c43',
+  CSS: '#a16ae0', Shell: '#2bb99b', PowerShell: '#6587e6', Java: '#e89442',
+  Go: '#1ba6bd', Rust: '#d17252', Ruby: '#cf5574', PHP: '#8377da',
+  'C#': '#64b663', 'C++': '#d56ba2', C: '#8291ad', Swift: '#e97553',
+  Kotlin: '#a55ee2', Dart: '#1eafc0', Vue: '#36bb8d', Svelte: '#eb774c',
+  Unclassified: '#8b98ad', Other: '#9aa7bb'
+}));
+const fallbackColors = ['#6880de', '#30b6a0', '#db8d49', '#d66c9e', '#9a71dd', '#39a6c6'];
+export function languageColor(name) {
+  const label = String(name || 'Unclassified');
+  if (languageColors.has(label)) return languageColors.get(label);
+  let hash = 0;
+  for (const char of label) hash = (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0;
+  return fallbackColors[hash % fallbackColors.length];
+}

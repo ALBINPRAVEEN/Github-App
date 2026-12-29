@@ -1,8 +1,7 @@
-import { DEFAULT_USER, validUsername, loadProfile, summarize, filterRepos, safeGithubUrl, filterAdvanced, repoPulse, exportReposCsv, languageBreakdown, loadRepoDetail, loadEvents } from './github.js';
+import { DEFAULT_USER, validUsername, loadProfile, summarize, filterRepos, safeGithubUrl, filterAdvanced, repoPulse, exportReposCsv, languageBreakdown, loadRepoDetail, loadEvents, languageColor } from './github.js';
 
 const $ = id => document.getElementById(id);
 const number = value => Number(value || 0).toLocaleString('en-CA');
-const COLORS = ['#587dee', '#55c5ad', '#e2b34e', '#ed8b8c', '#a78be1', '#8797b0'];
 const PAGE_SIZE = 8;
 const state = { data: null, limit: PAGE_SIZE, controller: null };
 const cache = new Map(), detailCache = new Map();
@@ -41,8 +40,9 @@ theme(savedTheme === 'dark' || (!savedTheme && matchMedia('(prefers-color-scheme
 $('light-theme').addEventListener('click', () => theme('light'));
 $('dark-theme').addEventListener('click', () => theme('dark'));
 
-function metric(label, value, detail, icon) {
+function metric(label, value, detail, icon, tone) {
   const card = element('article', 'metric');
+  card.dataset.tone = tone;
   const symbol = element('span', 'metric-icon', icon);
   symbol.setAttribute('aria-hidden', 'true');
   card.append(element('span', 'metric-label', label), symbol,
@@ -63,12 +63,12 @@ function renderProfile() {
   $('bio').hidden = !profile.bio;
   const joined = new Date(profile.created_at);
   setText('joined', Number.isNaN(joined.getTime()) ? '' :
-    'Joined ' + joined.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' }));
+    'Joined ' + joined.toLocaleDateString('en-CA', { month: 'long', year: 'numeric', timeZone: 'UTC' }));
   $('profile-link').href = safeGithubUrl(profile.html_url) || 'https://github.com/' + profile.login;
   setText('side-repos', number(profile.public_repos));
   setText('following', number(profile.following));
   setText('own', number(stats.original));
-  $('profile').hidden = $('side-detail').hidden = $('profile-tools').hidden = false;
+  $('profile').hidden = $('section-nav').hidden = $('side-detail').hidden = $('profile-tools').hidden = false;
   setText('banner-name', profile.name || profile.login);
   setText('banner-text', '@'+profile.login+' · '+(profile.location||'GitHub developer')+' · '+number(profile.public_repos)+' public repositories');
   const languages=[...new Set(repos.map(r=>r.language||'Unclassified'))].sort();
@@ -76,22 +76,37 @@ function renderProfile() {
   renderPulse(repos);
   setText('subtitle', 'Public profile insights · ' + profile.login);
   $('metrics').replaceChildren(
-    metric('Public repos', profile.public_repos, 'All public repositories', '▤'),
-    metric('Followers', profile.followers, 'Public profile', '♙'),
-    metric('Total stars', stats.stars, partial ? 'Loaded original repos' : 'Original repositories', '☆'),
-    metric('Total forks', stats.forks, partial ? 'Loaded original repos' : 'Original repositories', '⑂')
+    metric('Public repos', profile.public_repos, 'All public repositories', '▤', 'blue'),
+    metric('Followers', profile.followers, 'Public profile', '♙', 'mint'),
+    metric('Total stars', stats.stars, partial ? 'Loaded original repos' : 'Original repositories', '☆', 'amber'),
+    metric('Total forks', stats.forks, partial ? 'Loaded original repos' : 'Original repositories', '⑂', 'violet')
   );
   setText('languages-total', number(stats.original));
   let offset = 0;
   const segments = [];
-  const rows = stats.languages.map(([language, count], i) => {
+  const rows = stats.languages.map(([language, count]) => {
     const start = offset;
     offset += count / stats.original * 100;
-    segments.push(COLORS[i] + ' ' + start + '% ' + offset + '%');
-    const row = element('div', 'legend-row');
+    const color = languageColor(language);
+    segments.push(color + ' ' + start + '% ' + offset + '%');
+    const row = element(language === 'Other' ? 'div' : 'button', 'legend-row');
+    if (language !== 'Other') {
+      row.type = 'button';
+      row.dataset.language = language;
+      row.setAttribute('aria-pressed', 'false');
+      row.title = 'Filter repositories by ' + language;
+      row.addEventListener('click', () => {
+        const selected = $('language-filter').value === language;
+        resetFilters();
+        if (!selected) $('language-filter').value = language;
+        renderRepos();
+        $('repository-section').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      });
+    }
     const dot = element('i');
-    dot.style.background = COLORS[i];
-    row.append(dot, element('span', '', language), element('strong', '', number(count)));
+    dot.style.background = color;
+    const share = Math.round(count / stats.original * 100);
+    row.append(dot, element('span', '', language), element('strong', '', number(count) + ' · ' + share + '%'));
     return row;
   });
   $('donut').style.setProperty('--gradient', segments.length ? 'conic-gradient(' + segments.join(',') + ')' : 'var(--line)');
@@ -101,8 +116,9 @@ function renderProfile() {
     ['⑂', 'Forked projects', 'Public forks', number(stats.forked)],
     ['☆', 'Stars per project', 'Average on original repos', stats.original ? (stats.stars / stats.original).toFixed(1) : '—'],
   ];
-  $('activity').replaceChildren(...breakdown.map(([icon, label, detail, value]) => {
+  $('activity').replaceChildren(...breakdown.map(([icon, label, detail, value], index) => {
     const row = element('div', 'activity-item'), symbol = element('span', 'icon', icon), info = element('span');
+    row.dataset.tone = ['mint', 'violet', 'amber'][index];
     symbol.setAttribute('aria-hidden', 'true');
     info.append(element('strong', '', label), element('small', '', detail));
     row.append(symbol, info, element('b', '', value));
@@ -115,16 +131,33 @@ function renderProfile() {
   $('dashboard').hidden = false;
 }
 
+function resetFilters() {
+  $('repo-filter').value = '';
+  $('repo-type').value = 'original';
+  $('repo-sort').value = 'updated';
+  $('language-filter').value = 'all';
+  $('status-filter').value = 'all';
+  $('saved-filter').checked = false;
+  state.limit = PAGE_SIZE;
+}
+
 function renderRepos() {
   if (!state.data) return;
   const results = matches();
+  for (const row of $('legend').querySelectorAll('button[data-language]')) {
+    row.setAttribute('aria-pressed', String(row.dataset.language === $('language-filter').value && $('repo-type').value === 'original'));
+  }
+  $('clear-filters').disabled = !$('repo-filter').value && $('repo-type').value === 'original' &&
+    $('repo-sort').value === 'updated' && $('language-filter').value === 'all' &&
+    $('status-filter').value === 'all' && !$('saved-filter').checked;
   const visible = results.slice(0, state.limit);
   const cards = visible.map(repo => {
     const card = element('article','repo');
+    card.style.setProperty('--lang-color', languageColor(repo.language));
     const top=element('div','repo-top');const heading=element('button','repo-name',repo.name);heading.type='button';heading.setAttribute('aria-label','Explore '+repo.name);heading.addEventListener('click',()=>openRepo(repo));
     const bookmark=action(favorites.includes(String(repo.id))?'★':'☆',()=>toggleSaved(repo.id),(favorites.includes(String(repo.id))?'Unsave ':'Save ')+repo.name);
     bookmark.className='save-button'+(favorites.includes(String(repo.id))?' saved':'');top.append(heading,bookmark);
-    const badges=element('div','repo-badges');badges.append(element('span','repo-badge',repo.fork?'Fork':'Original'));if(repo.archived)badges.append(element('span','repo-badge archived','Archived'));if(repo.license?.spdx_id&&repo.license.spdx_id!=='NOASSERTION')badges.append(element('span','repo-badge',repo.license.spdx_id));
+    const badges=element('div','repo-badges');badges.append(element('span','repo-badge'+(repo.fork?' fork':''),repo.fork?'Fork':'Original'));if(repo.archived)badges.append(element('span','repo-badge archived','Archived'));if(repo.license?.spdx_id&&repo.license.spdx_id!=='NOASSERTION')badges.append(element('span','repo-badge license',repo.license.spdx_id));
     const info=element('div','repo-info'),lang=element('span','language');lang.append(element('i'),document.createTextNode(repo.language||'Unclassified'));info.append(lang,element('span','','☆ '+number(repo.stargazers_count)),element('span','','⑂ '+number(repo.forks_count)),element('span','',''+number(repo.open_issues_count)+' open'));
     const description=element('p','',repo.description||'No repository description');if(repo.description)description.title=repo.description;
     const bottom=element('div','repo-bottom');bottom.append(element('span','','Pushed '+dateOnly(repo.pushed_at)),action('Insights →',()=>openRepo(repo),'Repository insights for '+repo.name),safeLink(repo.html_url,'GitHub ↗'));
@@ -145,7 +178,7 @@ async function search(username, { updateUrl = true, refresh = false } = {}) {
   state.controller = controller;
   $('error').hidden = true;
   $('status').hidden = false;
-  $('dashboard').hidden = $('profile').hidden = $('side-detail').hidden = $('profile-tools').hidden = true;
+  $('dashboard').hidden = $('profile').hidden = $('section-nav').hidden = $('side-detail').hidden = $('profile-tools').hidden = true;
   state.data = null;
   $('username').value = value;
   setText('status', 'Loading ' + value + '…');
@@ -158,10 +191,7 @@ async function search(username, { updateUrl = true, refresh = false } = {}) {
     cache.set(key, { data, time: Date.now() });
     if (cache.size > 10) cache.delete(cache.keys().next().value);
     state.data = data;
-    state.limit = PAGE_SIZE;
-    $('repo-filter').value = '';
-    $('repo-type').value = 'original';
-    $('repo-sort').value = 'updated'; $('status-filter').value='all'; $('saved-filter').checked=false;
+    resetFilters();
     $('username').value = data.profile.login;
     renderProfile();
     $('status').hidden = true;
@@ -184,11 +214,42 @@ $('retry').addEventListener('click', () => search($('username').value, { refresh
 for (const id of ['repo-filter', 'repo-type', 'repo-sort','language-filter','status-filter','saved-filter']) {
   $(id).addEventListener(id === 'repo-filter' ? 'input' : 'change', () => { state.limit = PAGE_SIZE; renderRepos(); });
 }
+$('clear-filters').addEventListener('click', () => { resetFilters(); renderRepos(); });
 $('show-more').addEventListener('click', () => { state.limit += PAGE_SIZE; renderRepos(); });
 
 function renderPulse(repos){
   const pulse=repoPulse(repos);setText('pulse-total',number(pulse.reduce((s,x)=>s+x.count,0)));
-  $('pulse').replaceChildren(...pulse.map(day=>{const el=element('div','pulse-cell');el.dataset.level=String(Math.min(4,day.count));el.title=day.date+' · '+day.count+' repos last pushed';el.setAttribute('aria-label',el.title);return el;}));
+  setText('pulse-detail', 'Select a day to see its details');
+  $('pulse').replaceChildren(...pulse.map((day, index) => {
+    const el = element('button', 'pulse-cell');
+    el.type = 'button';
+    el.tabIndex = index === pulse.length - 1 ? 0 : -1;
+    el.dataset.level = String(Math.min(4, day.count));
+    el.title = day.date + ' · ' + day.count + ' repos last pushed';
+    el.setAttribute('aria-label', el.title);
+    const describe = () => setText('pulse-detail', el.title);
+    const select = () => {
+      for (const cell of $('pulse').children) cell.tabIndex = cell === el ? 0 : -1;
+      describe();
+    };
+    el.addEventListener('click', select);
+    el.addEventListener('focus', select);
+    el.addEventListener('keydown', event => {
+      const step = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 })[event.key];
+      if (!step) return;
+      event.preventDefault();
+      $('pulse').children[(index + step + pulse.length) % pulse.length].focus();
+    });
+    el.addEventListener('mouseenter', describe);
+    return el;
+  }));
+}
+function eventStyle(type) {
+  return ({
+    PushEvent: ['↑', 'mint'], PullRequestEvent: ['⑂', 'violet'], IssuesEvent: ['!', 'rose'],
+    IssueCommentEvent: ['…', 'rose'], CreateEvent: ['+', 'mint'], DeleteEvent: ['−', 'rose'],
+    WatchEvent: ['☆', 'amber'], ForkEvent: ['⑂', 'violet'], ReleaseEvent: ['◇', 'blue']
+  })[type] || ['•', 'blue'];
 }
 function eventLabel(type){
   return ({PushEvent:'Pushed to repository',PullRequestEvent:'Pull request',IssuesEvent:'Issue',IssueCommentEvent:'Issue comment',CreateEvent:'Created',DeleteEvent:'Deleted',WatchEvent:'Starred',ForkEvent:'Forked',ReleaseEvent:'Released',PublicEvent:'Made public'})[type]||'Public event';
@@ -197,7 +258,7 @@ $('load-events').addEventListener('click',async()=>{
   if(!state.data)return;eventController?.abort();const c=new AbortController();eventController=c;
   $('load-events').disabled=true;$('events').replaceChildren(element('p','desc','Loading public events…'));
   try{const events=await loadEvents(state.data.profile.login,{signal:c.signal});if(c.signal.aborted)return;
-    const rows=events.slice(0,15).map(e=>{const row=element('div','event-row');const left=element('div');left.append(element('strong','',eventLabel(e.type)),element('small','',e.repo?.name||'Repository'));row.append(left,element('span','',dateOnly(e.created_at)));return row;});
+    const rows=events.slice(0,15).map(e=>{const row=element('div','event-row');const left=element('div');const [glyph,tone]=eventStyle(e.type);const symbol=element('span','event-icon',glyph);symbol.dataset.tone=tone;symbol.setAttribute('aria-hidden','true');left.append(element('strong','',eventLabel(e.type)),element('small','',e.repo?.name||'Repository'));row.append(symbol,left,element('span','',dateOnly(e.created_at)));return row;});
     $('events').replaceChildren(...(rows.length?rows:[element('p','desc','No recent public events returned.')]));
     if(events.length>15)$('events').append(element('p','desc','Showing 15 of '+events.length+' events returned by GitHub.'));
   }catch(error){if(!c.signal.aborted)$('events').replaceChildren(element('p','desc',error.message));}finally{if(!c.signal.aborted)$('load-events').disabled=false;}
@@ -216,7 +277,7 @@ async function openRepo(repo){
     body.replaceChildren();
     const lang=element('section','detail-section');lang.append(element('h3','','Code language breakdown'));
     const ranked=languageBreakdown(data.languages);if(!ranked.length)lang.append(element('p','desc','No language data available.'));
-    for(const entry of ranked.slice(0,12)){const row=element('div','detail-language');const text=element('div','');text.append(element('span','',entry.name),element('strong','',entry.percent.toFixed(1)+'%'));const bar=element('div','detail-bar');const fill=element('span');fill.style.width=entry.percent+'%';bar.append(fill);row.append(text,bar);lang.append(row);}
+    for(const entry of ranked.slice(0,12)){const row=element('div','detail-language');const text=element('div','');text.append(element('span','',entry.name),element('strong','',entry.percent.toFixed(1)+'%'));const bar=element('div','detail-bar');const fill=element('span');fill.style.width=entry.percent+'%';fill.style.setProperty('--lang-color',languageColor(entry.name));bar.append(fill);row.append(text,bar);lang.append(row);}
     body.append(lang);
     const commits=element('section','detail-section');commits.append(element('h3','','Latest commits'));
     for(const x of (Array.isArray(data.commits)?data.commits:[])){const row=element('div','detail-row');const label=String(x.commit?.message||'Commit').split('\n')[0];row.append(safeLink(x.html_url,label),element('small','',dateOnly(x.commit?.author?.date)+' · '+String(x.sha||'').slice(0,7)));commits.append(row);}
@@ -244,7 +305,7 @@ $('compare-form').addEventListener('submit',async e=>{
   }catch(error){if(!c.signal.aborted)content.replaceChildren(element('p','desc',error.message));}
 });
 $('copy-profile').addEventListener('click',async()=>{
- try{const url=new URL(location.href);url.searchParams.set('user',state.data.profile.login);await navigator.clipboard.writeText(url.href);setText('copy-profile','Copied!');setTimeout(()=>setText('copy-profile','Copy profile link'),2000);}catch{setText('copy-profile','Copy unavailable');}
+ try{const url=new URL(location.href);url.searchParams.set('user',state.data.profile.login);url.hash='';await navigator.clipboard.writeText(url.href);setText('copy-profile','Copied!');setTimeout(()=>setText('copy-profile','Copy profile link'),2000);}catch{setText('copy-profile','Copy unavailable');}
 });
 $('refresh-profile').addEventListener('click',()=>search($('username').value,{refresh:true}));
 $('export-repos').addEventListener('click',()=>{

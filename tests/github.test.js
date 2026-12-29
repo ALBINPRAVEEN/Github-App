@@ -76,3 +76,13 @@ test('repository details are constrained to validated endpoints and partial fail
  await assert.rejects(loadRepoDetail('octocat','../bad',{fetcher}),/Invalid repository/);
  await assert.rejects(loadEvents('../bad',{fetcher}),/valid GitHub/);
 });
+
+test('language accents are deterministic and valid CSS colors', async () => {
+  const { languageColor } = await import('../site/github.js');
+  for (const name of ['JavaScript', 'Python', 'CSS', 'Unknown language', null, 'Other']) {
+    assert.match(languageColor(name), /^#[0-9a-f]{6}$/i);
+    assert.equal(languageColor(name), languageColor(name));
+  }
+  assert.notEqual(languageColor('Python'), languageColor('JavaScript'));
+  assert.notEqual(languageColor('CSS'), languageColor('Python'));
+});
