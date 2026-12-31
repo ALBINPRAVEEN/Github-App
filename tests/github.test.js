@@ -108,3 +108,12 @@ test('monthly creation and health checks use real repository fields', async () =
   assert.equal(health.total, 1);
   assert.deepEqual(health.checks.map(c => c.repos.length), [1, 1, 1]);
 });
+
+test('streaks and contribution calendar parsing', async () => {
+  const { streaks, loadContributions } = await import('../site/github.js');
+  assert.deepEqual(streaks([1, 1, 1, 0, 2, 3, 0].map(count => ({ count }))), { current: 2, longest: 3 });
+  assert.deepEqual(streaks([]), { current: 0, longest: 0 });
+  const days = await loadContributions('octocat', { fetcher: async () => json({ contributions: [{ date: '2026-01-02', count: 2, level: 9 }, { date: 'bad', count: 1 }] }) });
+  assert.deepEqual(days, [{ date: '2026-01-02', count: 2, level: 4 }]);
+  await assert.rejects(loadContributions('octocat', { fetcher: async () => json({}, 500) }), /unavailable/);
+});

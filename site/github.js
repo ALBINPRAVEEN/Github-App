@@ -196,3 +196,37 @@ export function repoHealth(repos, now = new Date()) {
     ],
   };
 }
+
+// GitHub's contribution calendar needs a signed-in API, so it is read from a public
+// third-party mirror of the profile page. Callers must handle it being unavailable.
+export async function loadContributions(username, { signal, fetcher = fetch } = {}) {
+  if (!validUsername(username)) throw new GitHubError('Enter a valid GitHub username.', 400);
+  const response = await fetcher('https://github-contributions-api.jogruber.de/v4/' + encodeURIComponent(username) + '?y=last', { signal });
+  if (!response.ok) throw new GitHubError('Contribution calendar is unavailable.', response.status);
+  const data = await response.json();
+  if (!Array.isArray(data?.contributions)) throw new GitHubError('Contribution calendar is unavailable.', 502);
+  return data.contributions
+    .filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day?.date) && Number.isFinite(day.count))
+    .map(day => ({ date: day.date, count: Math.max(0, day.count), level: Math.min(4, Math.max(0, Number(day.level) || 0)) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export async function loadOrgs(username, { signal, fetcher = fetch } = {}) {
+  if (!validUsername(username)) throw new GitHubError('Enter a valid GitHub username.', 400);
+  const orgs = await request('/users/' + encodeURIComponent(username) + '/orgs', signal, fetcher);
+  return Array.isArray(orgs) ? orgs.filter(org => validUsername(org?.login || '')) : [];
+}
+
+// A day with no contributions yet (today) does not break the current streak.
+export function streaks(days) {
+  let longest = 0, run = 0;
+  for (const day of days) {
+    run = day.count > 0 ? run + 1 : 0;
+    longest = Math.max(longest, run);
+  }
+  let current = 0;
+  let i = days.length - 1;
+  if (i >= 0 && !days[i].count) i--;
+  while (i >= 0 && days[i].count > 0) { current++; i--; }
+  return { current, longest };
+}

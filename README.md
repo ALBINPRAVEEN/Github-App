@@ -1,6 +1,6 @@
 # GitHub Explorer
 
-A responsive public GitHub dashboard: a light profile-card layout and a dark sidebar layout, activity pulse from public events, yearly push heatmap, top repositories, repository health checks, profile comparison, saved repositories, and CSV, JSON or print export. No sign-in or tokens. Figures come only from GitHub public REST data.
+A responsive public GitHub dashboard: a light profile-card layout and a dark sidebar layout, activity pulse, contribution calendar (read from the public third-party service github-contributions-api.jogruber.de, with a push-date fallback), top repositories, repository health checks, profile comparison, saved repositories, and CSV, JSON or print export. No sign-in or tokens. Figures come only from GitHub public REST data.
 
 ## Development
 

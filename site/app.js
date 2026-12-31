@@ -1,9 +1,9 @@
-import { DEFAULT_USER, validUsername, loadProfile, summarize, safeGithubUrl, filterAdvanced, repoPulse, exportReposCsv, languageBreakdown, loadRepoDetail, loadEvents, languageColor, activitySeries, monthlyCreated, repoHealth } from './github.js';
+import { DEFAULT_USER, validUsername, loadProfile, summarize, safeGithubUrl, filterAdvanced, repoPulse, exportReposCsv, languageBreakdown, loadRepoDetail, loadEvents, languageColor, activitySeries, monthlyCreated, repoHealth, loadContributions, loadOrgs, streaks } from './github.js';
 
 const $ = id => document.getElementById(id);
 const number = value => Number(value || 0).toLocaleString('en-CA');
 const PAGE_SIZE = 12;
-const state = { data: null, events: null, limit: PAGE_SIZE, controller: null };
+const state = { data: null, events: null, contrib: null, range: 30, limit: PAGE_SIZE, controller: null };
 const cache = new Map(), detailCache = new Map();
 let detailController, compareController;
 function stored(key) { try { const v = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } }
@@ -34,6 +34,8 @@ function theme(mode, save = true) {
   $('light-theme').setAttribute('aria-pressed', String(!dark));
   $('dark-theme').setAttribute('aria-pressed', String(dark));
   document.querySelector('meta[name=theme-color]').content = dark ? '#0b0820' : '#f5f3fd';
+  $('nav-theme').textContent = dark ? '⚙ Light mode' : '⚙ Dark mode';
+  if (state.data) { renderHeat(); renderMonthly(); }
   if (save) try { localStorage.setItem('github-explorer-theme', mode); } catch {}
 }
 let savedTheme;
@@ -44,6 +46,7 @@ $('dark-theme').addEventListener('click', () => theme('dark'));
 
 function view(name) {
   for (const panel of document.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== name;
+  setText('crumb', name[0].toUpperCase() + name.slice(1));
   for (const tab of document.querySelectorAll('.nav [data-view]')) {
     if (tab.dataset.view === name) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current');
   }
@@ -75,49 +78,92 @@ function repoCard(repo) {
 }
 function byStars() { return filterAdvanced(state.data.repos, { sort: 'stars' }); }
 function renderTop() {
-  const top = byStars().slice(0, 4);
+  const all = byStars(), top = all.slice(0, 4);
   $('top-repos').replaceChildren(...(top.length ? top.map(repoCard) : [element('p', 'muted', 'No original public repositories.')]));
+  $('table').replaceChildren(...all.slice(0, 5).map(repo => {
+    const row = element('tr'), name = element('td'), dot = element('i', 'dot'), lang = element('td');
+    name.append(action(repo.name, () => openRepo(repo), 'Explore ' + repo.name, 'repo-name'), element('small', '', repo.description || 'No description'));
+    dot.style.background = languageColor(repo.language);
+    lang.append(dot, repo.language || '—');
+    row.append(name, lang, element('td', '', number(repo.stargazers_count)), element('td', '', number(repo.forks_count)), element('td', '', dateOnly(repo.pushed_at)));
+    return row;
+  }));
+  $('top-rank').replaceChildren(...all.slice(0, 5).map(repo => { const item = element('li'); item.append(line(safeLink(repo.html_url, repo.name), '★ ' + number(repo.stargazers_count))); return item; }));
 }
 
-function metric(label, value, detail, icon) {
+function spark(values) {
+  const chart = svg('svg', { viewBox: '0 0 100 32', class: 'spark', 'aria-hidden': 'true' });
+  if (values.length < 2) return chart;
+  const max = Math.max(1, ...values);
+  const points = values.map((v, i) => i * 100 / (values.length - 1) + ',' + (30 - v / max * 27)).join(' ');
+  chart.append(svg('polygon', { points: '0,32 ' + points + ' 100,32', fill: 'currentColor', opacity: .15 }), svg('polyline', { points, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8 }));
+  return chart;
+}
+function metric(label, value, detail, icon, series, note) {
   const card = element('article', 'card metric'), symbol = element('i', '', icon);
   symbol.setAttribute('aria-hidden', 'true');
   card.append(symbol, element('span', '', label), element('strong', '', number(value)), element('small', '', detail));
+  if (series) { const graph = spark(series); if (note) graph.append(svg('title', {}, note)); card.append(graph); }
   return card;
 }
 
-function renderChart() {
-  const host = $('chart');
-  $('chart-key').replaceChildren();
-  if (!state.events) return;
-  if (state.events.error) { host.replaceChildren(element('p', 'muted', state.events.error)); return; }
-  const data = activitySeries(state.events.list, Number($('range').value));
-  const series = [['pushes', 'Pushes', '#8b5cf6'], ['opened', 'PRs opened', '#4f9cf9'], ['merged', 'PRs merged', '#ec6fb4']];
+function areaChart(data, series, label) {
   const max = Math.max(4, ...data.flatMap(d => series.map(([k]) => d[k])));
-  const x = i => 34 + i * (650 / (data.length - 1)), y = v => 180 - v / max * 165;
-  const chart = svg('svg', { viewBox: '0 0 700 205', role: 'img', 'aria-label': 'Daily public pushes and pull requests' });
+  const x = i => 34 + i * (650 / Math.max(1, data.length - 1)), y = v => 180 - v / max * 165;
+  const chart = svg('svg', { viewBox: '0 0 700 205', role: 'img', 'aria-label': label });
   for (const t of [0, .5, 1]) {
     const v = Math.round(max * t);
     chart.append(svg('line', { x1: 34, x2: 684, y1: y(v), y2: y(v), stroke: 'var(--line)', 'stroke-dasharray': '4 5' }), svg('text', { x: 4, y: y(v) + 4 }, v));
   }
-  for (const [key, label, color] of series) {
-    const points = data.map((d, i) => x(i) + ',' + y(d[key])).join(' ');
-    if (key === 'pushes') chart.append(svg('polygon', { points: '34,180 ' + points + ' 684,180', fill: color, opacity: .18 }));
-    chart.append(svg('polyline', { points, fill: 'none', stroke: color, 'stroke-width': 2.5, 'stroke-linejoin': 'round' }));
+  series.forEach(([key, name, color], n) => {
+    // Smooth curve with horizontal tangents, so it never dips below zero.
+    const curve = data.map((d, i) => i ? 'C' + (x(i - .5)) + ',' + y(data[i - 1][key]) + ' ' + x(i - .5) + ',' + y(d[key]) + ' ' + x(i) + ',' + y(d[key]) : 'M' + x(0) + ',' + y(d[key])).join(' ');
+    if (!n) chart.append(svg('path', { d: curve + ' L' + x(data.length - 1) + ',180 L34,180 Z', fill: color, opacity: .22 }));
+    chart.append(svg('path', { d: curve, fill: 'none', stroke: color, 'stroke-width': 2.5 }));
     data.forEach((d, i) => {
-      const point = svg('circle', { cx: x(i), cy: y(d[key]), r: d[key] ? 3.5 : 0, fill: color });
-      point.append(svg('title', {}, d.date + ' · ' + d[key] + ' ' + label));
+      const point = svg('circle', { cx: x(i), cy: y(d[key]), r: 5, fill: color, class: 'point' });
+      point.append(svg('title', {}, d.date + ' · ' + d[key] + ' ' + name));
       chart.append(point);
     });
+  });
+  for (const i of [0, Math.floor((data.length - 1) / 2), data.length - 1]) chart.append(svg('text', { x: x(i), y: 200, 'text-anchor': i === 0 ? 'start' : i === data.length - 1 ? 'end' : 'middle' }, data[i].date.slice(2)));
+  return chart;
+}
+function byMonth(days) {
+  const months = new Map();
+  for (const day of days) months.set(day.date.slice(0, 7), (months.get(day.date.slice(0, 7)) || 0) + day.count);
+  return [...months].slice(-12).map(([month, count]) => ({ date: month, count }));
+}
+function renderChart() {
+  if (!state.events) return;
+  const calendar = state.contrib, long = state.range > 30;
+  $('chart-key').replaceChildren();
+  let data, series;
+  if (long && calendar) {
+    data = state.range === 365 ? byMonth(calendar) : calendar.slice(-state.range);
+    series = [['count', 'Contributions', '#8b5cf6']];
+  } else if (!state.events.error) {
+    data = activitySeries(state.events.list, 30);
+    series = [['pushes', 'Pushes', '#8b5cf6'], ['opened', 'PRs opened', '#4f9cf9'], ['merged', 'PRs merged', '#ec6fb4']];
+  } else {
+    $('chart').replaceChildren(element('p', 'muted', state.events.error));
+    return;
+  }
+  setText('pulse-note', long && !calendar ? 'Calendar unavailable: showing the last 30 days of public events' : long ? 'Contributions, ' + (state.range === 365 ? 'by month' : 'by day') : 'Pushes and pull requests from public events, last 30 days');
+  $('chart').replaceChildren(areaChart(data, series, 'Public activity over time'));
+  for (const [key, label, color] of series) {
     const item = element('span'), dot = element('i', 'dot');
     dot.style.background = color;
-    item.append(dot, element('b', '', number(data.reduce((s, d) => s + d[key], 0))), document.createTextNode(label));
+    item.append(dot, element('b', '', number(data.reduce((s, d) => s + d[key], 0))), label);
     $('chart-key').append(item);
   }
-  for (const i of [0, Math.floor((data.length - 1) / 2), data.length - 1]) chart.append(svg('text', { x: x(i), y: 200, 'text-anchor': i === 0 ? 'start' : i === data.length - 1 ? 'end' : 'middle' }, data[i].date.slice(5)));
-  host.replaceChildren(chart);
 }
-$('range').addEventListener('change', renderChart);
+for (const button of document.querySelectorAll('[data-range]')) button.addEventListener('click', () => {
+  state.range = Number(button.dataset.range);
+  for (const other of document.querySelectorAll('[data-range]')) other.setAttribute('aria-pressed', String(other === button));
+  view('overview');
+  renderChart();
+});
 
 function renderEvents() {
   const { error, list = [] } = state.events;
@@ -126,17 +172,64 @@ function renderEvents() {
   $('events').replaceChildren(...(rows.length ? rows : [element('p', 'muted', error || 'No recent public events returned.')]));
 }
 
-function renderHeat(repos) {
-  const days = repoPulse(repos, 364);
-  setText('heat-total', number(days.reduce((s, d) => s + d.count, 0)) + ' repos');
-  $('heat').setAttribute('aria-label', $('heat-total').textContent + ' last pushed in the past year');
-  $('heat').replaceChildren(...days.map(day => {
+function stat(value, label) { const box = element('div'); box.append(element('dt', '', label), element('dd', '', value)); return box; }
+function renderHeat() {
+  const real = state.contrib;
+  const days = real || repoPulse(state.data.repos, 365).map(d => ({ ...d, level: Math.min(4, d.count) }));
+  const total = days.reduce((s, d) => s + d.count, 0);
+  const dark = document.documentElement.classList.contains('dark');
+  setText('heat-total', real ? number(total) + ' contributions in the last year' : number(total) + ' repos by latest push date (calendar unavailable)');
+  $('heat').setAttribute('aria-label', $('heat-total').textContent);
+  // The narrow dark card shows the latest 14 weeks; the wide light card shows the year.
+  const lead = new Date(days[0]?.date || Date.now()).getUTCDay();
+  const cells = [...Array(lead).fill(null), ...days].slice(dark ? -(13 * 7 + new Date(days.at(-1)?.date || Date.now()).getUTCDay() + 1) : 0);
+  $('heat').replaceChildren(...cells.map(day => {
     const cell = element('i');
-    cell.dataset.level = String(Math.min(4, day.count));
-    cell.title = day.date + ' · ' + day.count + ' repos last pushed';
+    if (!day) { cell.style.visibility = 'hidden'; return cell; }
+    cell.dataset.level = String(day.level);
+    cell.title = day.date + ' · ' + day.count + (real ? ' contributions' : ' repos last pushed');
     cell.addEventListener('mouseenter', () => setText('heat-detail', cell.title));
     return cell;
   }));
+  const weeks = Math.ceil(cells.length / 7);
+  $('months').style.gridTemplateColumns = 'repeat(' + weeks + ',minmax(0,1fr))';
+  let last = '', column = 0;
+  const labels = [];
+  for (let w = 0; w < weeks; w++) {
+    const day = cells.slice(w * 7, w * 7 + 7).find(Boolean);
+    const month = day?.date.slice(0, 7);
+    if (month && month !== last && w - column > 2) {
+      const label = element('span', '', new Date(day.date).toLocaleDateString('en-CA', { month: 'short', timeZone: 'UTC' }));
+      label.style.gridColumn = String(w + 1);
+      labels.push(label);
+      column = w;
+    }
+    last = month;
+  }
+  $('months').replaceChildren(...labels);
+  const run = streaks(real || []);
+  $('streaks').replaceChildren(...(real ? [stat(run.current + (run.current === 1 ? ' day' : ' days'), '🔥 Current streak'), stat(run.longest + (run.longest === 1 ? ' day' : ' days'), 'Longest streak'), stat((total / Math.max(1, days.length)).toFixed(1), 'Average per day')] : []));
+}
+function renderMonthly() {
+  const real = state.contrib;
+  const data = real ? byMonth(real) : monthlyCreated(state.data.repos).map(m => ({ date: m.month, count: m.count }));
+  setText('insight-note', real ? 'Contributions by month' : 'Repositories created by month');
+  if (document.documentElement.classList.contains('dark')) {
+    const max = Math.max(1, ...data.map(d => d.count));
+    const bars = element('div', 'bars');
+    bars.append(...data.map(d => {
+      const column = element('div'), bar = element('i');
+      bar.style.height = d.count / max * 85 + '%';
+      column.title = d.date + ': ' + d.count;
+      column.append(bar, element('span', '', new Date(d.date + '-15').toLocaleDateString('en-CA', { month: 'narrow', timeZone: 'UTC' })));
+      return column;
+    }));
+    $('monthly').replaceChildren(bars);
+  } else $('monthly').replaceChildren(areaChart(data, [['count', real ? 'contributions' : 'created', '#8b5cf6']], 'Monthly trend'));
+  if (!state.events) return;
+  const activity = state.events.error ? null : activitySeries(state.events.list, 30);
+  const sum = key => activity ? number(activity.reduce((s, d) => s + d[key], 0)) : '—';
+  $('insight-stats').replaceChildren(stat(sum('pushes'), 'Pushes, 30 days'), stat(sum('opened'), 'PRs opened'), stat(sum('merged'), 'PRs merged'));
 }
 
 function renderInsights(repos) {
@@ -183,10 +276,17 @@ function renderProfile() {
   const month = new Date().toISOString().slice(0, 7);
   const scopeNote = partial ? 'Loaded original repos' : 'Original repositories';
   $('metrics').replaceChildren(
-    metric('Public repos', profile.public_repos, number(repos.filter(r => String(r.created_at).startsWith(month)).length) + ' created this month', '▤'),
-    metric('Stars earned', stats.stars, scopeNote, '★'),
+    metric('Public repos', profile.public_repos, number(repos.filter(r => String(r.created_at).startsWith(month)).length) + ' created this month', '▤', monthlyCreated(repos).map(m => m.count), 'Repositories created per month'),
+    metric('Stars earned', stats.stars, scopeNote, '★', byStars().slice(0, 12).map(r => r.stargazers_count), 'Stars across the top repositories'),
     metric('Followers', profile.followers, number(profile.following) + ' following', '♙'),
-    metric('Total forks', stats.forks, scopeNote, '⑂'));
+    metric('Total forks', stats.forks, scopeNote, '⑂', byStars().slice(0, 12).map(r => r.forks_count), 'Forks across the top repositories'));
+  for (const id of ['mini-avatar', 'side-avatar']) $(id).src = avatar.src;
+  setText('side-name', profile.login);
+  $('nav-profile').href = $('profile-link').href;
+  $('nav-starred').href = 'https://github.com/' + profile.login + '?tab=stars';
+  const years = Math.floor((Date.now() - new Date(profile.created_at)) / 31557600000) || 0;
+  const languages = new Set(repos.filter(r => !r.fork && r.language).map(r => r.language)).size;
+  $('badges').replaceChildren(...[[years + 'y', 'On GitHub'], [languages, 'Languages'], [stats.original, 'Original repos'], [stats.stars, 'Stars']].map(([value, label]) => { const badge = element('div'); badge.append(element('b', '', String(value)), element('small', '', label)); return badge; }));
   let offset = 0;
   const segments = [];
   $('legend').replaceChildren(...stats.languages.map(([language, count]) => {
@@ -206,7 +306,7 @@ function renderProfile() {
   $('language-filter').replaceChildren(new Option('All languages', 'all'), ...[...new Set(repos.map(r => r.language || 'Unclassified'))].sort().map(l => new Option(l, l)));
   setText('scope', partial ? 'Showing ' + number(repos.length) + ' of ' + number(profile.public_repos) + ' public repositories (up to 1,000 loaded).' : 'Stars, forks and languages count original public repositories only.');
   resetFilters();
-  renderHeat(repos); renderInsights(repos); renderTop(); renderRepos();
+  renderHeat(); renderMonthly(); renderInsights(repos); renderTop(); renderRepos();
   $('dashboard').hidden = false;
   for (const node of document.querySelectorAll('.need-profile')) node.hidden = false;
   for (const node of document.querySelectorAll('.need-data')) node.disabled = false;
@@ -236,7 +336,8 @@ async function search(username, { updateUrl = true, refresh = false } = {}) {
   for (const dialog of document.querySelectorAll('dialog')) dialog.close();
   const controller = new AbortController();
   state.controller = controller;
-  state.data = state.events = null;
+  state.data = state.events = state.contrib = null;
+  $('insight-stats').replaceChildren();
   $('error').hidden = true;
   $('status').hidden = false;
   $('dashboard').hidden = true;
@@ -275,7 +376,15 @@ async function search(username, { updateUrl = true, refresh = false } = {}) {
     } catch (error) { events = { error: error.message }; }
     if (controller.signal.aborted) return;
     state.events = events;
-    renderChart(); renderEvents();
+    renderChart(); renderEvents(); renderMonthly();
+    try {
+      const entry = cache.get(key);
+      const calendar = !refresh && entry?.contrib || await loadContributions(login, { signal: controller.signal });
+      if (controller.signal.aborted || !calendar.length) return;
+      if (entry) entry.contrib = calendar;
+      state.contrib = calendar;
+      renderHeat(); renderChart(); renderMonthly();
+    } catch {}
   } catch (error) {
     if (controller.signal.aborted) return;
     $('status').hidden = true;
@@ -364,6 +473,33 @@ $('export-open').addEventListener('click', () => $('export-dialog').showModal())
 $('export-csv').addEventListener('click', () => download('csv', 'text/csv;charset=utf-8', exportReposCsv(matches())));
 $('export-json').addEventListener('click', () => download('json', 'application/json', JSON.stringify(matches().map(r => ({ name: r.name, description: r.description, language: r.language, stars: r.stargazers_count, forks: r.forks_count, archived: r.archived, pushed_at: r.pushed_at, url: safeGithubUrl(r.html_url) })), null, 2)));
 $('export-pdf').addEventListener('click', () => { $('export-dialog').close(); window.print(); });
+
+$('hero-export').addEventListener('click', () => $('export-open').click());
+$('bell').addEventListener('click', () => { view('insights'); $('events').scrollIntoView({ block: 'center' }); });
+$('nav-search').addEventListener('click', () => $('username').select());
+$('nav-compare').addEventListener('click', () => $('compare-open').click());
+$('nav-export').addEventListener('click', () => $('export-open').click());
+$('nav-pulse').addEventListener('click', () => { view('overview'); $('pulse-card').scrollIntoView({ block: 'center' }); });
+$('nav-mine').addEventListener('click', () => { resetFilters(); renderRepos(); view('repos'); });
+$('nav-theme').addEventListener('click', () => theme(document.documentElement.classList.contains('dark') ? 'light' : 'dark'));
+$('promo-pdf').addEventListener('click', () => window.print());
+for (const button of document.querySelectorAll('[data-export]')) button.addEventListener('click', () => $(button.dataset.export).click());
+$('quick-compare').addEventListener('submit', event => {
+  event.preventDefault();
+  $('compare-open').click();
+  $('compare-user').value = $('quick-user').value;
+  $('compare-form').requestSubmit();
+});
+$('nav-orgs').addEventListener('click', async () => {
+  const login = state.data.profile.login;
+  $('orgs').replaceChildren(element('p', 'muted', 'Loading…'));
+  $('org-dialog').showModal();
+  try {
+    const orgs = await loadOrgs(login);
+    if (state.data?.profile.login !== login) return;
+    $('orgs').replaceChildren(...(orgs.length ? orgs.map(org => line(safeLink('https://github.com/' + org.login, org.login), '')) : [element('p', 'muted', 'No public organizations.')]));
+  } catch (error) { $('orgs').replaceChildren(element('p', 'muted', error.message)); }
+});
 
 $('recent').replaceChildren(...recent.map(n => new Option(n)));
 search(new URLSearchParams(location.search).get('user') || DEFAULT_USER, { updateUrl: false });
