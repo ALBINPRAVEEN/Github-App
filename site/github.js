@@ -152,3 +152,47 @@ export function languageColor(name) {
   for (const char of label) hash = (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0;
   return fallbackColors[hash % fallbackColors.length];
 }
+
+// Daily public activity from GitHub's events feed (GitHub keeps roughly the last 30 days).
+export function activitySeries(events, days = 30, now = new Date()) {
+  const series = repoPulse([], days, now).map(({ date }) => ({ date, pushes: 0, opened: 0, merged: 0 }));
+  const byDate = new Map(series.map(day => [day.date, day]));
+  for (const event of events || []) {
+    const day = byDate.get(String(event.created_at || '').slice(0, 10));
+    if (!day) continue;
+    if (event.type === 'PushEvent') day.pushes++;
+    if (event.type !== 'PullRequestEvent') continue;
+    const action = event.payload?.action;
+    if (action === 'opened') day.opened++;
+    if (action === 'merged' || action === 'closed' && event.payload?.pull_request?.merged) day.merged++;
+  }
+  return series;
+}
+
+export function monthlyCreated(repos, months = 12, now = new Date()) {
+  const series = Array.from({ length: months }, (_, i) => {
+    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - months + 1 + i, 1));
+    return { month: date.toISOString().slice(0, 7), count: 0 };
+  });
+  const byMonth = new Map(series.map(item => [item.month, item]));
+  for (const repo of repos) {
+    const item = byMonth.get(String(repo.created_at || '').slice(0, 7));
+    if (item) item.count++;
+  }
+  return series;
+}
+
+// Housekeeping gaps in original, non-archived repositories.
+export function repoHealth(repos, now = new Date()) {
+  const active = repos.filter(repo => !repo.fork && !repo.archived);
+  const yearAgo = new Date(now);
+  yearAgo.setUTCFullYear(yearAgo.getUTCFullYear() - 1);
+  return {
+    total: active.length,
+    checks: [
+      { label: 'Missing a description', repos: active.filter(r => !r.description) },
+      { label: 'No license detected', repos: active.filter(r => !r.license) },
+      { label: 'No push in over a year', repos: active.filter(r => r.pushed_at && new Date(r.pushed_at) < yearAgo) },
+    ],
+  };
+}

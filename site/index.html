@@ -4,85 +4,117 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Explore public GitHub profiles and repository insights in a clean, responsive dashboard.">
-  <meta name="theme-color" content="#f1f4fc">
+  <meta name="theme-color" content="#f4f2fd">
   <title>GitHub Explorer — Alby</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <div class="shell">
-    <aside>
-      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">&lt;/&gt;</span><span>GitHub Explorer<small>BY ALBY</small></span></a>
-      <form class="search" id="profile-search">
-        <label class="sr-only" for="username">GitHub username</label>
-        <span aria-hidden="true">⌕</span>
-        <input id="username" name="username" placeholder="Search username" value="ALBINPRAVEEN" autocomplete="off" required maxlength="39">
-        <button class="search-button" aria-label="Search GitHub profile" type="submit">→</button>
-      </form>
-      <div id="profile" class="profile" hidden>
-        <img class="avatar" id="avatar" alt="" width="132" height="132" referrerpolicy="no-referrer">
-        <h1 id="name"></h1>
-        <p id="handle"></p>
-        <p id="bio" class="bio" hidden></p>
-        <p class="date" id="joined"></p>
-        <a class="button" id="profile-link" target="_blank" rel="noopener noreferrer">View GitHub profile ↗</a>
-      </div>
-      <div class="profile-tools" id="profile-tools" hidden><button id="copy-profile" class="small-button" type="button">Copy profile link</button><button id="refresh-profile" class="small-button" type="button">Refresh</button></div>
-      <nav id="section-nav" class="section-nav" aria-label="Dashboard sections" hidden><a href="#overview"><span aria-hidden="true">◈</span>Overview</a><a href="#insights"><span aria-hidden="true">◉</span>Insights</a><a href="#repository-section"><span aria-hidden="true">▤</span>Repos</a></nav>
-      <div id="side-detail" class="side-detail" hidden>
-        <div><span>Public repositories</span><strong id="side-repos"></strong></div>
-        <div><span>Following</span><strong id="following"></strong></div>
-        <div><span>Original repositories loaded</span><strong id="own"></strong></div>
-      </div>
-      <footer class="side-footer">Public GitHub data · No sign-in required<br><a href="https://albinpraveen.com/" target="_blank" rel="noopener noreferrer">Albin Praveen</a></footer>
-    </aside>
-    <main>
-      <header class="top">
-        <div><h2>Developer overview</h2><p id="subtitle">Explore public profiles and repositories</p></div>
-        <div class="theme" role="group" aria-label="Color theme">
-          <button id="light-theme" type="button" aria-pressed="true">☀ Light</button>
-          <button id="dark-theme" type="button" aria-pressed="false">☾ Dark</button>
-        </div>
-      </header>
-      <div class="notice" id="status" role="status" aria-live="polite">Loading GitHub profile…</div>
-      <div class="error notice" id="error" role="alert" hidden><span id="error-text"></span> <button id="retry" type="button">Retry</button></div>
-      <div id="dashboard" hidden>
-        <section class="profile-banner" id="overview"><div><p class="banner-kicker">PUBLIC GITHUB PROFILE</p><h2 id="banner-name"></h2><p id="banner-text"></p></div><div class="banner-actions"><button id="compare-open" class="small-button" type="button">Compare profiles</button><button id="export-repos" class="small-button" type="button">Export CSV ↓</button></div></section>
+<div class="app">
+  <a class="brand" href="./"><span class="mark" aria-hidden="true">A</span><span class="brand-name">alby</span><span class="chip">GitHub Explorer</span></a>
+  <header class="bar">
+    <form class="search" id="profile-search">
+      <span aria-hidden="true">⌕</span>
+      <input id="username" aria-label="GitHub username" placeholder="Search a GitHub username…" autocomplete="off" required maxlength="39" list="recent">
+      <datalist id="recent"></datalist>
+      <kbd>Ctrl K</kbd>
+    </form>
+    <div class="bar-actions">
+      <div class="theme" role="group" aria-label="Color theme"><button id="light-theme" type="button">☀ Light</button><button id="dark-theme" type="button">☾ Dark</button></div>
+      <button class="btn need-data" id="compare-open" type="button" disabled>⇄ Compare</button>
+      <button class="btn primary need-data" id="export-open" type="button" disabled>⤓ Export</button>
+    </div>
+  </header>
+
+  <section class="profile card need-profile" id="profile" hidden>
+    <img class="avatar" id="avatar" alt="" width="128" height="128" referrerpolicy="no-referrer">
+    <div class="who">
+      <h1 id="name"></h1>
+      <p class="handle" id="handle"></p>
+      <p id="bio"></p>
+      <ul class="facts" id="facts"></ul>
+    </div>
+    <div class="profile-actions">
+      <a class="btn" id="profile-link" target="_blank" rel="noopener noreferrer">View full profile ↗</a>
+      <button class="btn" id="copy-profile" type="button">Copy link</button>
+      <button class="btn" id="refresh-profile" type="button">Refresh</button>
+    </div>
+    <dl class="counts" id="counts"></dl>
+  </section>
+
+  <nav class="nav need-profile" aria-label="Dashboard views" hidden>
+    <button type="button" data-view="overview" aria-current="page">⌂ <span>Overview</span></button>
+    <button type="button" data-view="insights">▥ <span>Insights</span></button>
+    <button type="button" data-view="repos">▤ <span>Repos</span><b id="nav-count"></b></button>
+    <button type="button" id="nav-saved">☆ <span>Saved</span></button>
+    <p class="nav-foot">Public GitHub data · No sign-in<br><a href="https://albinpraveen.com/" target="_blank" rel="noopener noreferrer">albinpraveen.com</a></p>
+  </nav>
+
+  <main>
+    <div class="notice" id="status" role="status">Loading GitHub profile…</div>
+    <div class="notice error" id="error" role="alert" hidden><span id="error-text"></span> <button class="btn" id="retry" type="button">Retry</button></div>
+
+    <div id="dashboard" hidden>
+      <div class="hero"><p class="kicker">Welcome</p><h2 id="hero-title"></h2><p>Discover and understand public open source activity at a glance.</p></div>
+
+      <div data-panel="overview">
         <section class="metrics" id="metrics" aria-label="Profile statistics"></section>
-        <div class="section-heading" id="insights"><h2>Repository insights</h2><span>Original repositories</span></div>
-        <div class="insights">
-          <section class="panel">
-            <h3>Top languages</h3><p class="desc">Primary language by repository count</p>
-            <div class="language-body"><div class="donut" id="donut" aria-hidden="true"><div class="donut-center"><strong id="languages-total"></strong><small>repositories</small></div></div><div class="legend" id="legend"></div></div>
+        <div class="row wide-left">
+          <section class="card">
+            <div class="head"><div><h3>Pulse</h3><p>Pushes and pull requests from public events</p></div>
+              <select id="range" class="control" aria-label="Activity range"><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30" selected>Last 30 days</option></select></div>
+            <div id="chart"></div>
+            <div class="chart-key" id="chart-key"></div>
           </section>
-          <section class="panel">
-            <h3>Repository breakdown</h3><p class="desc">Public projects and engagement</p>
-            <div class="activity-grid" id="activity"></div>
+          <section class="card">
+            <div class="head"><div><h3>Languages</h3><p>Original repos by primary language</p></div></div>
+            <div class="donut" id="donut"><div><strong id="donut-value"></strong><small id="donut-label"></small></div></div>
+            <div class="legend" id="legend"></div>
           </section>
         </div>
-        <section class="panel pulse-panel"><div class="pulse-header"><div><h3>Repository pulse</h3><p class="desc">Latest push dates of loaded public repositories · last 90 UTC days (not a contribution calendar)</p></div><div class="pulse-summary"><strong id="pulse-total">0</strong><small>repos pushed</small></div></div><div class="pulse-grid" id="pulse" role="group" aria-label="Repository push dates. Use arrow keys to move between dates."></div><div class="pulse-footer"><span>90 days ago</span><span>Today</span></div><div class="pulse-key"><span id="pulse-detail" aria-live="polite">Select a day to see its details</span><span>0</span><i class="pulse-cell" data-level="0"></i><i class="pulse-cell" data-level="1"></i><i class="pulse-cell" data-level="2"></i><i class="pulse-cell" data-level="3"></i><i class="pulse-cell" data-level="4"></i><span>4+</span></div></section>
-        <section class="panel events-panel"><div class="pulse-header"><div><h3>Recent public activity</h3><p class="desc">Public events provided by GitHub; private activity is not included.</p></div><button class="small-button" id="load-events" type="button">Load activity</button></div><div id="events" aria-live="polite"></div></section>
-        <div class="section-heading repo-heading" id="repository-section">
-          <h2>Repositories</h2>
-          <div class="controls">
-            <label class="sr-only" for="repo-filter">Search repositories</label>
-            <input id="repo-filter" class="control" placeholder="Search repos" type="search">
-            <label class="sr-only" for="repo-type">Repository type</label>
-            <select id="repo-type" class="control"><option value="original">Original</option><option value="all">All repos</option><option value="forks">Forks</option></select>
-            <label class="sr-only" for="repo-sort">Sort repositories</label>
-            <select id="repo-sort" class="control"><option value="updated">Updated</option><option value="stars">Most stars</option><option value="forks">Most forks</option><option value="name">Name A–Z</option><option value="pushed">Latest push</option><option value="issues">Open issues &amp; PRs</option></select>
-          </div>
-        </div>
-        <div class="advanced-controls"><label>Language <select id="language-filter" aria-label="Language" class="control"><option value="all">All languages</option></select></label><label>Status <select id="status-filter" aria-label="Repository status" class="control"><option value="all">All statuses</option><option value="active">Not archived</option><option value="archived">Archived</option></select></label><label class="saved-filter"><input id="saved-filter" type="checkbox"> Saved only</label><button type="button" id="clear-filters" class="small-button">Clear filters</button></div>
-        <p class="result-count" id="repo-count" aria-live="polite"></p>
-        <div class="repo-grid" id="repos"></div>
-        <button type="button" id="show-more" class="more" hidden>Show more repositories</button>
-        <p id="scope" class="caption">Statistics include original public repositories only. Fork counts are shown separately.</p>
+        <section class="card">
+          <div class="head"><div><h3>Repository push activity</h3><p>Latest push date of each repo over the past year (not the contribution calendar)</p></div><strong id="heat-total"></strong></div>
+          <div class="heat-scroll"><div class="heat" id="heat" role="img"></div></div>
+          <div class="heat-foot"><span id="heat-detail">Hover a square for details</span><span>Less <i data-level="0"></i><i data-level="1"></i><i data-level="2"></i><i data-level="3"></i><i data-level="4"></i> More</span></div>
+        </section>
+        <div class="head section"><div><h3>Top repositories</h3><p>Most starred original projects</p></div><button type="button" class="link" data-view="repos">View all →</button></div>
+        <div class="repo-grid two" id="top-repos"></div>
       </div>
-    </main>
-  </div>
-  <dialog id="repo-dialog" class="detail-dialog" aria-labelledby="repo-title"><div class="dialog-header"><div><p class="banner-kicker">REPOSITORY INSIGHTS</p><h2 id="repo-title"></h2><p id="repo-description"></p></div><button id="repo-close" class="close-button" type="button" aria-label="Close repository details">×</button></div><div id="repo-detail-content"></div></dialog>
-  <dialog id="compare-dialog" class="detail-dialog" aria-labelledby="compare-title"><div class="dialog-header"><div><h2 id="compare-title">Compare public profiles</h2><p>Compare loaded public repository statistics without ranking developers by quality.</p></div><button id="compare-close" class="close-button" type="button" aria-label="Close comparison">×</button></div><form id="compare-form" class="compare-form"><input class="control" id="compare-user" placeholder="Another GitHub username" required maxlength="39" aria-label="Comparison username"><button class="small-button" type="submit">Compare</button></form><div id="compare-content" aria-live="polite"></div></dialog>
+
+      <div data-panel="insights" hidden>
+        <div class="row">
+          <section class="card"><div class="head"><div><h3>Repositories created</h3><p>Last 12 months, currently public repos</p></div></div><div class="bars" id="growth"></div></section>
+          <section class="card"><div class="head"><div><h3>Repository health</h3><p id="health-note"></p></div></div><div id="health"></div></section>
+        </div>
+        <div class="row">
+          <section class="card"><div class="head"><div><h3>Stars leaderboard</h3><p>Original repositories</p></div></div><ol class="rank" id="rank"></ol></section>
+          <section class="card"><div class="head"><div><h3>Recent public activity</h3><p>Private activity is not included</p></div></div><div id="events"></div></section>
+        </div>
+      </div>
+
+      <div data-panel="repos" hidden>
+        <div class="card filters">
+          <input id="repo-filter" class="control grow" type="search" placeholder="Filter repositories" aria-label="Filter repositories">
+          <select id="repo-type" class="control" aria-label="Repository type"><option value="original">Original</option><option value="all">All repos</option><option value="forks">Forks</option></select>
+          <select id="language-filter" class="control" aria-label="Language"></select>
+          <select id="status-filter" class="control" aria-label="Status"><option value="all">All statuses</option><option value="active">Not archived</option><option value="archived">Archived</option></select>
+          <select id="repo-sort" class="control" aria-label="Sort"><option value="updated">Updated</option><option value="stars">Most stars</option><option value="forks">Most forks</option><option value="name">Name A–Z</option><option value="pushed">Latest push</option><option value="issues">Open issues &amp; PRs</option></select>
+          <label><input id="saved-filter" type="checkbox"> Saved only</label>
+          <button class="btn" id="clear-filters" type="button">Clear</button>
+          <a class="btn primary" href="https://github.com/new" target="_blank" rel="noopener noreferrer">+ New repo</a>
+        </div>
+        <p class="muted" id="repo-count" aria-live="polite"></p>
+        <div class="repo-grid" id="repos"></div>
+        <button class="btn more" id="show-more" type="button" hidden>Show more repositories</button>
+      </div>
+      <p class="muted" id="scope"></p>
+    </div>
+  </main>
+</div>
+
+<dialog id="repo-dialog" aria-labelledby="repo-title"><div class="head"><div><h2 id="repo-title"></h2><p id="repo-description"></p></div><button class="btn" data-close type="button" aria-label="Close">×</button></div><div id="repo-detail"></div></dialog>
+<dialog id="compare-dialog" aria-labelledby="compare-title"><div class="head"><div><h2 id="compare-title">Compare profiles</h2><p>Public statistics only</p></div><button class="btn" data-close type="button" aria-label="Close">×</button></div><form id="compare-form" class="filters"><input class="control grow" id="compare-user" placeholder="Another GitHub username" aria-label="Comparison username" required maxlength="39"><button class="btn primary" type="submit">Compare</button></form><div id="compare-content" aria-live="polite"></div></dialog>
+<dialog id="export-dialog" aria-labelledby="export-title"><div class="head"><div><h2 id="export-title">Export</h2><p>CSV and JSON use your current repository filters</p></div><button class="btn" data-close type="button" aria-label="Close">×</button></div><div class="filters"><button class="btn" id="export-csv" type="button">CSV</button><button class="btn" id="export-json" type="button">JSON</button><button class="btn primary" id="export-pdf" type="button">Print or save as PDF</button></div></dialog>
 </body>
 </html>

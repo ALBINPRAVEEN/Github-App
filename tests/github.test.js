@@ -86,3 +86,25 @@ test('language accents are deterministic and valid CSS colors', async () => {
   assert.notEqual(languageColor('Python'), languageColor('JavaScript'));
   assert.notEqual(languageColor('CSS'), languageColor('Python'));
 });
+
+test('activity series counts pushes and opened or merged pull requests', async () => {
+  const { activitySeries } = await import('../site/github.js');
+  const at = '2026-12-30T10:00:00Z';
+  const series = activitySeries([
+    { type: 'PushEvent', created_at: at },
+    { type: 'PullRequestEvent', created_at: at, payload: { action: 'opened' } },
+    { type: 'PullRequestEvent', created_at: at, payload: { action: 'closed', pull_request: { merged: true } } },
+    { type: 'PullRequestEvent', created_at: at, payload: { action: 'closed', pull_request: { merged: false } } },
+    { type: 'PushEvent', created_at: '2020-01-01T00:00:00Z' },
+  ], 2, new Date('2026-12-31T00:00:00Z'));
+  assert.deepEqual(series[0], { date: '2026-12-30', pushes: 1, opened: 1, merged: 1 });
+  assert.equal(series[1].pushes, 0);
+});
+test('monthly creation and health checks use real repository fields', async () => {
+  const { monthlyCreated, repoHealth } = await import('../site/github.js');
+  const now = new Date('2026-12-31T00:00:00Z');
+  assert.deepEqual(monthlyCreated([{ created_at: '2026-12-02T00:00:00Z' }], 2, now), [{ month: '2026-11', count: 0 }, { month: '2026-12', count: 1 }]);
+  const health = repoHealth([{ pushed_at: '2024-01-01T00:00:00Z' }, { fork: true }, { archived: true }], now);
+  assert.equal(health.total, 1);
+  assert.deepEqual(health.checks.map(c => c.repos.length), [1, 1, 1]);
+});
