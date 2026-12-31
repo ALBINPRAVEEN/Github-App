@@ -50,7 +50,13 @@ function view(name) {
     if (tab.dataset.view === name) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current');
   }
 }
-for (const tab of document.querySelectorAll('[data-view]')) tab.addEventListener('click', () => view(tab.dataset.view));
+for (const tab of document.querySelectorAll('[data-view]')) tab.addEventListener('click', () => { view(tab.dataset.view); scrollTo({ top: 0, behavior: 'smooth' }); });
+function reveal(node) {
+  node.scrollIntoView({ block: 'center' });
+  node.classList.remove('flash');
+  void node.offsetWidth;
+  node.classList.add('flash');
+}
 
 function matches() {
   return filterAdvanced(state.data?.repos || [], { query: $('repo-filter').value, kind: $('repo-type').value, sort: $('repo-sort').value, language: $('language-filter').value, status: $('status-filter').value, saved: favorites, onlySaved: $('saved-filter').checked });
@@ -153,6 +159,16 @@ function renderChart() {
     dot.style.background = color;
     item.append(dot, element('b', '', number(data.reduce((s, d) => s + d[key], 0))), label);
     $('chart-key').append(item);
+  }
+}
+function setRanges(available) {
+  for (const button of document.querySelectorAll('[data-range]:not([data-range="30"])')) {
+    button.disabled = !available;
+    button.title = available ? '' : 'Needs the contribution calendar, which is not available right now';
+  }
+  if (!available) {
+    state.range = 30;
+    for (const button of document.querySelectorAll('[data-range]')) button.setAttribute('aria-pressed', String(button.dataset.range === '30'));
   }
 }
 for (const button of document.querySelectorAll('[data-range]')) button.addEventListener('click', () => {
@@ -272,6 +288,14 @@ function renderProfile() {
     metric('Followers', profile.followers, number(profile.following) + ' following', '♙'),
     metric('Total forks', stats.forks, scopeNote, '⑂', byStars().slice(0, 12).map(r => r.forks_count), 'Forks across the top repositories'));
   for (const id of ['mini-avatar', 'side-avatar']) $(id).src = avatar.src;
+  for (const id of ['mini-link', 'side-link']) $(id).href = $('profile-link').href;
+  [() => showRepos('updated'), () => showRepos('stars'), () => window.open($('profile-link').href + '?tab=followers', '_blank', 'noopener'), () => showRepos('forks')].forEach((open, i) => {
+    const card = $('metrics').children[i];
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
+  });
   setText('side-name', profile.login);
   $('nav-profile').href = $('profile-link').href;
   $('nav-starred').href = 'https://github.com/' + profile.login + '?tab=stars';
@@ -313,10 +337,17 @@ function resetFilters() {
   state.limit = PAGE_SIZE;
 }
 
+function showRepos(sort) {
+  resetFilters();
+  $('repo-sort').value = sort;
+  renderRepos();
+  view('repos');
+  scrollTo({ top: 0, behavior: 'smooth' });
+}
 function renderRepos() {
   if (!state.data) return;
   const results = matches(), visible = results.slice(0, state.limit);
-  $('repos').replaceChildren(...(visible.length ? visible.map(repoCard) : [element('p', 'notice', 'No matching repositories.')]));
+  $('repos').replaceChildren(...(visible.length ? visible.map(repoCard) : [element('p', 'notice', $('saved-filter').checked && !state.data.repos.some(r => favorites.includes(String(r.id))) ? 'Nothing saved yet. Press ☆ on a repository to save it here.' : 'No matching repositories.')]));
   setText('repo-count', 'Showing ' + number(visible.length) + ' of ' + number(results.length) + ' repositories');
   $('show-more').hidden = visible.length >= results.length;
 }
@@ -328,6 +359,7 @@ async function search(username, { updateUrl = true, refresh = false } = {}) {
   const controller = new AbortController();
   state.controller = controller;
   state.data = state.events = state.contrib = null;
+  setRanges(false);
   $('insight-stats').replaceChildren();
   $('error').hidden = true;
   $('status').hidden = false;
@@ -374,6 +406,7 @@ async function search(username, { updateUrl = true, refresh = false } = {}) {
       if (controller.signal.aborted || !calendar.length) return;
       if (entry) entry.contrib = calendar;
       state.contrib = calendar;
+      setRanges(true);
       renderHeat(); renderChart(); renderMonthly();
     } catch {}
   } catch (error) {
@@ -395,6 +428,10 @@ for (const id of ['repo-filter', 'repo-type', 'repo-sort', 'language-filter', 's
   $(id).addEventListener(id === 'repo-filter' ? 'input' : 'change', () => { state.limit = PAGE_SIZE; renderRepos(); });
 }
 $('clear-filters').addEventListener('click', () => { resetFilters(); renderRepos(); });
+// Leaving the Saved view must not keep its filter on.
+for (const tab of document.querySelectorAll('[data-view="repos"]')) tab.addEventListener('click', () => {
+  if ($('saved-filter').checked) { resetFilters(); renderRepos(); }
+});
 $('nav-saved').addEventListener('click', () => { resetFilters(); $('saved-filter').checked = true; $('repo-type').value = 'all'; renderRepos(); view('repos'); });
 $('show-more').addEventListener('click', () => { state.limit += PAGE_SIZE; renderRepos(); });
 
@@ -423,6 +460,7 @@ async function openRepo(repo){
     if(data.errors.length)body.append(element('p','muted','Some sections are unavailable: '+data.errors.map(r=>r.name).join(', ')+'.'));
   }catch(error){if(!c.signal.aborted)body.replaceChildren(element('p','muted',error.message));}
 }
+for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => button.closest('dialog').close());
 $('repo-dialog').addEventListener('close', () => detailController?.abort());
 $('compare-dialog').addEventListener('close', () => compareController?.abort());
@@ -465,11 +503,11 @@ $('export-csv').addEventListener('click', () => download('csv', 'text/csv;charse
 $('export-json').addEventListener('click', () => download('json', 'application/json', JSON.stringify(matches().map(r => ({ name: r.name, description: r.description, language: r.language, stars: r.stargazers_count, forks: r.forks_count, archived: r.archived, pushed_at: r.pushed_at, url: safeGithubUrl(r.html_url) })), null, 2)));
 $('export-pdf').addEventListener('click', () => { $('export-dialog').close(); window.print(); });
 
-$('bell').addEventListener('click', () => { view('insights'); $('events').scrollIntoView({ block: 'center' }); });
-$('nav-search').addEventListener('click', () => $('username').select());
+$('bell').addEventListener('click', () => { view('insights'); reveal($('events').closest('.card')); });
+$('nav-search').addEventListener('click', () => { reveal(document.querySelector('.search')); $('username').select(); });
 $('nav-compare').addEventListener('click', () => $('compare-open').click());
 $('nav-export').addEventListener('click', () => $('export-open').click());
-$('nav-pulse').addEventListener('click', () => { view('overview'); $('pulse-card').scrollIntoView({ block: 'center' }); });
+$('nav-pulse').addEventListener('click', () => { view('overview'); reveal($('pulse-card')); });
 $('nav-mine').addEventListener('click', () => { resetFilters(); renderRepos(); view('repos'); });
 $('nav-theme').addEventListener('click', () => theme(document.documentElement.classList.contains('dark') ? 'light' : 'dark'));
 $('promo-pdf').addEventListener('click', () => window.print());
