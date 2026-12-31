@@ -21,9 +21,8 @@
       <datalist id="recent"></datalist>
       <kbd>Ctrl K</kbd>
     </form>
-    <nav class="toplinks" aria-label="GitHub links"><a href="https://github.com/explore" target="_blank" rel="noopener noreferrer">Explore</a><button type="button" data-view="repos">Repositories</button><button type="button" data-view="insights">Insights</button><a href="https://github.com/trending" target="_blank" rel="noopener noreferrer">Trending</a></nav>
     <div class="bar-actions">
-      <a class="btn light-only" href="https://github.com/new" target="_blank" rel="noopener noreferrer">⊕ New</a>
+      <a class="btn" href="https://github.com/new" target="_blank" rel="noopener noreferrer">⊕ New</a>
       <button class="btn need-data" id="bell" type="button" aria-label="Recent public activity" disabled>🔔</button>
       <div class="theme" role="group" aria-label="Color theme"><button id="light-theme" type="button" title="Light theme">☀ Light</button><button id="dark-theme" type="button" title="Dark theme">☾ Dark</button></div>
       <button class="btn need-data" id="compare-open" type="button" disabled>⇄ Compare</button>
@@ -32,7 +31,7 @@
     </div>
   </header>
 
-  <section class="profile card need-profile" id="profile" hidden>
+  <section class="profile need-profile" id="profile" hidden>
     <img class="avatar" id="avatar" alt="" width="128" height="128" referrerpolicy="no-referrer">
     <div class="who">
       <h1 id="name"></h1>
@@ -41,35 +40,37 @@
       <ul class="facts" id="facts"></ul>
     </div>
     <div class="profile-side">
-      <div class="ranges dark-only" role="group" aria-label="Pulse range"><button type="button" data-range="30" aria-pressed="true">Last 30 days</button><button type="button" data-range="90">90 days</button><button type="button" data-range="365">12 months</button></div>
+      <div class="ranges" role="group" aria-label="Pulse range"><button type="button" data-range="30" aria-pressed="true">Last 30 days</button><button type="button" data-range="90">90 days</button><button type="button" data-range="365">12 months</button></div>
     <div class="profile-actions">
       <a class="btn" id="profile-link" target="_blank" rel="noopener noreferrer">View full profile ↗</a>
       <button class="btn" id="copy-profile" type="button">Copy link</button>
       <button class="btn" id="refresh-profile" type="button">Refresh</button>
     </div>
     </div>
-    <dl class="counts" id="counts"></dl>
-    <div class="highlights light-only"><h3>Highlights</h3><div id="badges"></div></div>
+    <div class="highlights" id="badges" aria-label="Highlights"></div>
   </section>
 
   <nav class="nav need-profile" aria-label="Dashboard views" hidden>
     <button type="button" data-view="overview" aria-current="page">⌂ <span>Overview</span></button>
     <button type="button" data-view="insights">▥ <span>Insights</span></button>
     <button type="button" data-view="repos">▤ <span>Repos</span><b id="nav-count"></b></button>
-    <button type="button" class="dark-only" id="nav-search">⌕ <span>Search</span></button>
-    <a class="dark-only" id="nav-profile" target="_blank" rel="noopener noreferrer">♙ <span>Profile</span></a>
-    <button type="button" class="dark-only" id="nav-compare">⇄ <span>Compare</span></button>
-    <button type="button" class="dark-only" id="nav-pulse">∿ <span>Pulse</span></button>
-    <button type="button" class="dark-only" id="nav-export">⤓ <span>Export</span></button>
-    <h4 class="dark-only">Workspace</h4>
-    <button type="button" class="dark-only" id="nav-mine">▱ <span>My Repos</span></button>
-    <a class="dark-only" id="nav-starred" target="_blank" rel="noopener noreferrer">☆ <span>Starred on GitHub</span></a>
-    <button type="button" class="dark-only" id="nav-orgs">♧ <span>Organizations</span></button>
+    <button type="button" id="nav-search">⌕ <span>Search</span></button>
+    <a id="nav-profile" target="_blank" rel="noopener noreferrer">♙ <span>Profile</span></a>
+    <button type="button" id="nav-compare">⇄ <span>Compare</span></button>
+    <button type="button" id="nav-pulse">∿ <span>Pulse</span></button>
+    <button type="button" id="nav-export">⤓ <span>Export</span></button>
+    <h4>Workspace</h4>
+    <button type="button" id="nav-mine">▱ <span>My Repos</span></button>
+    <a id="nav-starred" target="_blank" rel="noopener noreferrer">☆ <span>Starred on GitHub</span></a>
+    <button type="button" id="nav-orgs">♧ <span>Organizations</span></button>
     <button type="button" id="nav-saved">⚑ <span>Saved</span></button>
-    <div class="side-bottom dark-only">
+    <h4>Discover</h4>
+    <a href="https://github.com/explore" target="_blank" rel="noopener noreferrer">◎ <span>Explore</span></a>
+    <a href="https://github.com/trending" target="_blank" rel="noopener noreferrer">↗ <span>Trending</span></a>
+    <div class="side-bottom">
       <div class="promo"><h3>✦ Weekly snapshot</h3><p>Save this dashboard as a PDF to share your progress.</p><button type="button" class="btn primary" id="promo-pdf">Save as PDF</button></div>
       <div class="me"><img id="side-avatar" alt="" width="40" height="40" referrerpolicy="no-referrer"><span id="side-name"></span></div>
-      <div class="foot"><button type="button" id="nav-theme">⚙ Light mode</button><a href="https://github.com/ALBINPRAVEEN/Github-App#readme" target="_blank" rel="noopener noreferrer" aria-label="Help">?</a></div>
+      <div class="foot"><button type="button" id="nav-theme">⚙ Switch theme</button><a href="https://github.com/ALBINPRAVEEN/Github-App#readme" target="_blank" rel="noopener noreferrer" aria-label="Help">?</a></div>
     </div>
   </nav>
 
@@ -78,8 +79,6 @@
     <div class="notice error" id="error" role="alert" hidden><span id="error-text"></span> <button class="btn" id="retry" type="button">Retry</button></div>
 
     <div id="dashboard" hidden>
-      <div class="hero"><p class="kicker">Welcome</p><h2 id="hero-title"></h2><p>Discover and understand public open source activity at a glance.</p><div class="hero-actions"><button type="button" class="btn" id="hero-export">⤓ Export</button><button type="button" class="btn primary" data-view="repos">✦ Explore now</button></div></div>
-
       <div data-panel="overview">
         <section class="metrics" id="metrics" aria-label="Profile statistics"></section>
         <div class="board">
@@ -101,17 +100,9 @@
             <div class="head"><div><h3>Repositories</h3><p>Most starred original projects</p></div><button type="button" class="btn" data-view="repos">All</button></div>
             <div class="scroll"><table><thead><tr><th>Repository</th><th>Language</th><th>Stars</th><th>Forks</th><th>Pushed</th></tr></thead><tbody id="table"></tbody></table></div>
           </section>
-          <section class="a-pinned">
-            <div class="head"><div><h3>Featured repositories</h3><p>Most starred original projects</p></div><button type="button" class="link" data-view="repos">View all repositories →</button></div>
-            <div class="repo-grid two" id="top-repos"></div>
-          </section>
           <section class="card a-insight">
             <div class="head"><div><h3>Insights</h3><p id="insight-note"></p></div><button type="button" class="link" data-view="insights">View report</button></div>
             <div id="monthly"></div><dl class="streaks" id="insight-stats"></dl>
-          </section>
-          <section class="card a-rank">
-            <div class="head"><div><h3>Top repositories</h3><p>By total stars</p></div></div>
-            <ol class="rank" id="top-rank"></ol><button type="button" class="link" data-view="insights">View full insights →</button>
           </section>
           <div class="a-side">
             <section class="card"><h3>⇄ Compare</h3><p class="muted">Compare this profile with another GitHub user.</p><form id="quick-compare"><input class="control" id="quick-user" placeholder="Username" aria-label="Username to compare" required maxlength="39"><button class="btn" type="submit">Compare now</button></form></section>

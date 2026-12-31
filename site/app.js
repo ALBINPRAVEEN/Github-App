@@ -35,7 +35,6 @@ function theme(mode, save = true) {
   $('dark-theme').setAttribute('aria-pressed', String(dark));
   document.querySelector('meta[name=theme-color]').content = dark ? '#0b0820' : '#f5f3fd';
   $('nav-theme').textContent = dark ? '⚙ Light mode' : '⚙ Dark mode';
-  if (state.data) { renderHeat(); renderMonthly(); }
   if (save) try { localStorage.setItem('github-explorer-theme', mode); } catch {}
 }
 let savedTheme;
@@ -78,8 +77,7 @@ function repoCard(repo) {
 }
 function byStars() { return filterAdvanced(state.data.repos, { sort: 'stars' }); }
 function renderTop() {
-  const all = byStars(), top = all.slice(0, 4);
-  $('top-repos').replaceChildren(...(top.length ? top.map(repoCard) : [element('p', 'muted', 'No original public repositories.')]));
+  const all = byStars();
   $('table').replaceChildren(...all.slice(0, 5).map(repo => {
     const row = element('tr'), name = element('td'), dot = element('i', 'dot'), lang = element('td');
     name.append(action(repo.name, () => openRepo(repo), 'Explore ' + repo.name, 'repo-name'), element('small', '', repo.description || 'No description'));
@@ -88,7 +86,6 @@ function renderTop() {
     row.append(name, lang, element('td', '', number(repo.stargazers_count)), element('td', '', number(repo.forks_count)), element('td', '', dateOnly(repo.pushed_at)));
     return row;
   }));
-  $('top-rank').replaceChildren(...all.slice(0, 5).map(repo => { const item = element('li'); item.append(line(safeLink(repo.html_url, repo.name), '★ ' + number(repo.stargazers_count))); return item; }));
 }
 
 function spark(values) {
@@ -177,12 +174,10 @@ function renderHeat() {
   const real = state.contrib;
   const days = real || repoPulse(state.data.repos, 365).map(d => ({ ...d, level: Math.min(4, d.count) }));
   const total = days.reduce((s, d) => s + d.count, 0);
-  const dark = document.documentElement.classList.contains('dark');
   setText('heat-total', real ? number(total) + ' contributions in the last year' : number(total) + ' repos by latest push date (calendar unavailable)');
   $('heat').setAttribute('aria-label', $('heat-total').textContent);
-  // The narrow dark card shows the latest 14 weeks; the wide light card shows the year.
   const lead = new Date(days[0]?.date || Date.now()).getUTCDay();
-  const cells = [...Array(lead).fill(null), ...days].slice(dark ? -(13 * 7 + new Date(days.at(-1)?.date || Date.now()).getUTCDay() + 1) : 0);
+  const cells = [...Array(lead).fill(null), ...days];
   $('heat').replaceChildren(...cells.map(day => {
     const cell = element('i');
     if (!day) { cell.style.visibility = 'hidden'; return cell; }
@@ -214,18 +209,16 @@ function renderMonthly() {
   const real = state.contrib;
   const data = real ? byMonth(real) : monthlyCreated(state.data.repos).map(m => ({ date: m.month, count: m.count }));
   setText('insight-note', real ? 'Contributions by month' : 'Repositories created by month');
-  if (document.documentElement.classList.contains('dark')) {
-    const max = Math.max(1, ...data.map(d => d.count));
-    const bars = element('div', 'bars');
-    bars.append(...data.map(d => {
-      const column = element('div'), bar = element('i');
-      bar.style.height = d.count / max * 85 + '%';
-      column.title = d.date + ': ' + d.count;
-      column.append(bar, element('span', '', new Date(d.date + '-15').toLocaleDateString('en-CA', { month: 'narrow', timeZone: 'UTC' })));
-      return column;
-    }));
-    $('monthly').replaceChildren(bars);
-  } else $('monthly').replaceChildren(areaChart(data, [['count', real ? 'contributions' : 'created', '#8b5cf6']], 'Monthly trend'));
+  const max = Math.max(1, ...data.map(d => d.count));
+  const bars = element('div', 'bars');
+  bars.append(...data.map(d => {
+    const column = element('div'), bar = element('i');
+    bar.style.height = d.count / max * 85 + '%';
+    column.title = d.date + ': ' + d.count;
+    column.append(bar, element('span', '', new Date(d.date + '-15').toLocaleDateString('en-CA', { month: 'narrow', timeZone: 'UTC' })));
+    return column;
+  }));
+  $('monthly').replaceChildren(bars);
   if (!state.events) return;
   const activity = state.events.error ? null : activitySeries(state.events.list, 30);
   const sum = key => activity ? number(activity.reduce((s, d) => s + d[key], 0)) : '—';
@@ -270,8 +263,6 @@ function renderProfile() {
     !Number.isNaN(joined.getTime()) && '▦ Joined ' + joined.toLocaleDateString('en-CA', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
   ].filter(Boolean).map(text => element('li', '', text)));
   $('profile-link').href = safeGithubUrl(profile.html_url) || 'https://github.com/' + profile.login;
-  $('counts').replaceChildren(...[['Repos', profile.public_repos], ['Followers', profile.followers], ['Following', profile.following]].map(([k, v]) => { const d = element('div'); d.append(element('dt', '', k), element('dd', '', number(v))); return d; }));
-  setText('hero-title', (profile.name || profile.login) + '’s GitHub Universe');
   setText('nav-count', number(profile.public_repos));
   const month = new Date().toISOString().slice(0, 7);
   const scopeNote = partial ? 'Loaded original repos' : 'Original repositories';
@@ -474,7 +465,6 @@ $('export-csv').addEventListener('click', () => download('csv', 'text/csv;charse
 $('export-json').addEventListener('click', () => download('json', 'application/json', JSON.stringify(matches().map(r => ({ name: r.name, description: r.description, language: r.language, stars: r.stargazers_count, forks: r.forks_count, archived: r.archived, pushed_at: r.pushed_at, url: safeGithubUrl(r.html_url) })), null, 2)));
 $('export-pdf').addEventListener('click', () => { $('export-dialog').close(); window.print(); });
 
-$('hero-export').addEventListener('click', () => $('export-open').click());
 $('bell').addEventListener('click', () => { view('insights'); $('events').scrollIntoView({ block: 'center' }); });
 $('nav-search').addEventListener('click', () => $('username').select());
 $('nav-compare').addEventListener('click', () => $('compare-open').click());
