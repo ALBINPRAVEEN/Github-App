@@ -11,9 +11,9 @@ test('every button id in HTML is wired in JS or is a nav/tab control',()=>{
   for(const id of ids)assert.ok(js.includes("$('#"+id+"')"),'unwired button #'+id);
 });
 test('all views and feature panels exist',()=>{
-  for(const v of ['overview','insights','repos','starred','people','discover'])
+  for(const v of ['overview','insights','repos','starred','people','discover','profile'])
     assert.ok(html.includes('data-panel="'+v+'"'),v);
-  for(const id of ['pulseGrid','langDonut','topRepos','topicCloud','health','langBytes',
+  for(const id of ['pulseGrid','langList','topRepos','paletteDialog','settingsDialog','repoPager','pushStreak','mostActiveDay','insightBanner','shareCardBtn','topicCloud','health','langBytes',
     'activityList','repoList','starredList','peopleList','globalResults','trendResults',
     'releaseList','savedViews','sharePng','compareDialog','repoDialog'])
     assert.ok(html.includes('id="'+id+'"'),id);
@@ -47,5 +47,8 @@ test('insights auto-load and derived topics, mobile nav',()=>{
     assert.ok(js.includes(s)||html.includes(s),s);
   assert.ok(!html.includes('Not loaded yet'));
   assert.ok(html.includes('mobile-nav'));
-  assert.ok(js.includes("$('#mobileProfile')"));
+  assert.ok(html.includes('data-view="profile"'));
+  for(const s of ['paletteDialog','data-repo-chip','repoPager','pushStreak','derived','insightBanner','syncRepoChips'])
+    assert.ok(js.includes(s)||html.includes(s),s);
+  assert.ok(!/12 days|14 pusday|grew 18%|\+12 this month/.test(html+js));
 });
