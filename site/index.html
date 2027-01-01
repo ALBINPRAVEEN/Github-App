@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GitHub Explorer — Alby</title>
 <meta name="description" content="Explore any public GitHub profile: repositories, insights, languages, people, gists, starred projects and releases.">
-<meta name="theme-color" content="#17181c">
+<meta name="theme-color" content="#12131A">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="styles.css?v=4">
 <script>
 try{var t=localStorage.getItem('ghx-theme');if(t)document.documentElement.dataset.theme=t;
 var a=localStorage.getItem('ghx-accent');if(a)document.documentElement.dataset.accent=a;
@@ -71,7 +71,7 @@ var d=localStorage.getItem('ghx-density');if(d)document.documentElement.dataset.
       <div class="controls">
         <label class="control">Accent
           <select id="accentSelect" aria-label="Accent colour">
-            <option value="periwinkle">Periwinkle</option><option value="violet">Violet</option>
+            <option value="periwinkle">Soft Violet</option><option value="violet">Violet</option>
             <option value="blue">Blue</option><option value="teal">Teal</option>
             <option value="rose">Rose</option><option value="amber">Amber</option>
           </select></label>
@@ -134,22 +134,39 @@ var d=localStorage.getItem('ghx-density');if(d)document.documentElement.dataset.
 
     <section data-panel="insights" class="view">
       <div class="grid2">
-        <article class="panel card"><h3>Topics</h3><p class="muted small">Click a topic to filter repositories.</p><div id="topicCloud" class="chips"></div></article>
+        <article class="panel card"><h3>Topics &amp; tags</h3><p id="topicNote" class="muted small">Click a topic to filter repositories.</p><div id="topicCloud" class="chips"></div></article>
         <article class="panel card"><h3>Repository health</h3><div id="health" class="health"></div></article>
       </div>
       <article class="panel card"><div class="card-head"><div><h3>Language bytes</h3>
-        <p class="muted small">Sampled from the top 10 original repositories. Loaded on demand because it uses API quota.</p></div>
-        <button id="langBytesBtn" class="btn" type="button">Load language bytes</button></div>
-        <div id="langBytes" class="bars"><p class="muted">Not loaded yet.</p></div></article>
+        <p class="muted small">Sampled from the top 10 original repositories. Auto-loaded and cached for 10 minutes to save API quota.</p></div>
+        <button id="langBytesBtn" class="btn" type="button">Refresh language bytes</button></div>
+        <div id="langBytes" class="bars"><p class="muted">Auto-loading language bytes…</p></div></article>
       <article class="panel card"><div class="card-head"><div><h3>Recent public activity</h3>
-        <p class="muted small">Public events only, loaded on demand.</p></div>
+        <p class="muted small">Public events only, auto-loaded.</p></div>
         <div class="row gap"><select id="activityFilter" aria-label="Activity type">
           <option value="">All activity</option><option>PushEvent</option><option>CreateEvent</option>
           <option>WatchEvent</option><option>ForkEvent</option><option>IssuesEvent</option>
           <option>PullRequestEvent</option><option>ReleaseEvent</option></select>
-        <button id="activityBtn" class="btn" type="button">Load activity</button></div></div>
-        <ul id="activityList" class="list"><li class="muted">Not loaded yet.</li></ul>
+        <button id="activityBtn" class="btn" type="button">Refresh activity</button></div></div>
+        <ul id="activityList" class="list"><li class="muted">Auto-loading recent activity…</li></ul>
         <button id="activityMore" class="btn ghost" type="button" hidden>Show more activity</button></article>
+      <div class="grid2">
+        <article class="panel card"><div class="card-head"><div><h3>Activity trend</h3>
+          <p class="muted small">Repositories last pushed per week · last 90 days</p></div></div>
+          <div id="activityChart" class="chart" role="img" aria-label="Weekly repository push trend"></div>
+          <div class="grid2 mini-stats"><div class="break-row"><div>Most active week<small>Repositories pushed</small></div><strong id="bestWeek">–</strong></div>
+          <div class="break-row"><div>Active in 90 days<small>Of loaded repositories</small></div><strong id="active90">–</strong></div></div></article>
+        <article class="panel card"><h3>Language trend</h3><p class="muted small">Primary language share across original repositories. Click to filter.</p>
+          <div id="langTrend" class="bars"></div></article>
+      </div>
+      <div class="grid2">
+        <article class="panel card"><h3>Recently active</h3><p class="muted small">Latest pushes across loaded repositories</p><div id="recentActive" class="mini-list"></div></article>
+        <article class="panel card"><h3>Star leaders</h3><p class="muted small">Most-starred original repositories</p><div id="starLeaders" class="mini-list"></div></article>
+      </div>
+      <div class="grid2">
+        <article class="panel card"><h3>Largest repositories</h3><p class="muted small">By repository size reported by GitHub</p><div id="largestRepos" class="mini-list"></div></article>
+        <article class="panel card"><h3>Repositories by year</h3><p class="muted small">Original repositories by creation year</p><div id="reposByYear" class="bars"></div></article>
+      </div>
     </section>
 
     <section data-panel="repos" class="view">
@@ -180,7 +197,7 @@ var d=localStorage.getItem('ghx-density');if(d)document.documentElement.dataset.
       <article class="panel card"><div class="card-head"><div><h3>Starred repositories</h3>
         <p class="muted small">First 100 loaded; filter locally.</p></div>
         <input id="starredSearch" type="search" placeholder="Filter starred" aria-label="Filter starred repositories"></div>
-        <div id="starredList" class="repo-list"><p class="muted">Open this tab to load starred repositories.</p></div>
+        <div id="starredList" class="repo-list"><p class="muted">Auto-loading starred repositories…</p></div>
         <button id="starredMore" class="btn block" type="button" hidden>Show more starred</button></article>
     </section>
 
@@ -207,13 +224,13 @@ var d=localStorage.getItem('ghx-density');if(d)document.documentElement.dataset.
         <article class="panel card"><h3>Trending search</h3>
           <p class="muted small">GitHub has no official trending API — this is a labelled search approximation by stars in a date window.</p>
           <div class="row gap"><select id="trendDays" aria-label="Trending window"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select>
-          <button id="trendBtn" class="btn" type="button">Load trending</button></div>
-          <div id="trendResults" class="list"><p class="muted">Not loaded yet.</p></div></article>
+          <button id="trendBtn" class="btn" type="button">Refresh trending</button></div>
+          <div id="trendResults" class="list"><p class="muted">Auto-loading trending search…</p></div></article>
       </div>
       <article class="panel card" id="releasesCard"><div class="card-head"><div><h3>Latest releases</h3>
-        <p class="muted small">From the top original repositories, loaded on demand.</p></div>
-        <button id="releasesBtn" class="btn" type="button">Load releases</button></div>
-        <div id="releaseList" class="list"><p class="muted">Not loaded yet.</p></div></article>
+        <p class="muted small">From the top original repositories, auto-loaded.</p></div>
+        <button id="releasesBtn" class="btn" type="button">Refresh releases</button></div>
+        <div id="releaseList" class="list"><p class="muted">Auto-loading releases…</p></div></article>
       <article class="panel card"><div class="card-head"><div><h3>Saved views</h3>
         <p class="muted small">Profile + filters + theme + accent, stored in this browser.</p></div>
         <button id="saveViewBtn2" class="btn" type="button">Save current view</button></div>
@@ -251,7 +268,7 @@ var d=localStorage.getItem('ghx-density');if(d)document.documentElement.dataset.
       <div id="railOrgs" class="mini-list"><p class="muted small">Loading…</p></div></article>
     <article class="panel card"><div class="card-head"><h3>Trending search</h3>
       <button class="btn ghost" type="button" data-goto="discover">Open →</button></div>
-      <div id="railTrend" class="mini-list"><p class="muted small">Load trending in Discover.</p></div></article>
+      <div id="railTrend" class="mini-list"><p class="muted small">Auto-loading trending…</p></div></article>
   </aside>
 </div>
 
@@ -267,7 +284,14 @@ var d=localStorage.getItem('ghx-density');if(d)document.documentElement.dataset.
   <button class="btn primary" type="submit">Compare</button></form>
   <div id="compareBody"><p class="muted">Enter a public username to compare side by side.</p></div>
 </dialog>
+<nav class="mobile-nav" aria-label="Mobile">
+  <button type="button" data-view="overview" class="active">⌂<span>Home</span></button>
+  <button type="button" data-view="repos">▤<span>Repos</span></button>
+  <button type="button" data-view="insights">◎<span>Insights</span></button>
+  <button type="button" data-view="people">◉<span>People</span></button>
+  <button type="button" id="mobileProfile">◐<span>Profile</span></button>
+</nav>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<script src="app.js?v=3" defer></script>
+<script src="app.js?v=4" defer></script>
 </body>
 </html>

@@ -19,8 +19,8 @@ test('all views and feature panels exist',()=>{
     assert.ok(html.includes('id="'+id+'"'),id);
 });
 test('matte charcoal periwinkle theme with matching light theme',()=>{
-  assert.ok(css.includes('--bg:#17181c'));assert.ok(css.includes('--panel:#222329'));
-  assert.ok(css.includes('--accent:#8b93ff'));
+  assert.ok(css.includes('--bg:#12131A'));assert.ok(css.includes('--panel:#1A1C26'));
+  assert.ok(css.includes('--accent:#8B7CFF'));assert.ok(css.includes('#C4B5FD'));assert.ok(css.includes('#E8EAF0'));
   assert.ok(css.includes('html[data-theme="light"]'));
   assert.ok(css.includes('prefers-reduced-motion'));
   for(const bp of ['1280px','900px','480px'])assert.ok(css.includes(bp),bp);
@@ -40,4 +40,12 @@ test('no redirects to GitHub — everything in app',()=>{
   assert.ok(!html.includes('target="_blank"'));assert.ok(!js.includes('target="_blank"'));
   assert.ok(!/href="https:\/\/github\.com/.test(html+js));
   for(const s of ['openProfileDetail','openGist','openRelease','readmeBtn'])assert.ok(js.includes(s),s);
+});
+
+test('insights auto-load and derived topics, mobile nav',()=>{
+  for(const s of ['autoLoadExtras','loadActivity()','loadLangBytes()','loadReleases()','loadTrending()','loadStarred()','derivedTags','renderInsightsExtras','activityChart','langTrend','recentActive','starLeaders','largestRepos','reposByYear'])
+    assert.ok(js.includes(s)||html.includes(s),s);
+  assert.ok(!html.includes('Not loaded yet'));
+  assert.ok(html.includes('mobile-nav'));
+  assert.ok(js.includes("$('#mobileProfile')"));
 });

@@ -9,6 +9,9 @@ const state={user:params.get('user')||'ALBINPRAVEEN',profile:null,repos:[],starr
   activity:[],activityShown:20,repoShown:30,starredShown:30,peopleTab:'followers',peopleShown:30,partial:false};
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},
   set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const cache={get(k){try{const v=JSON.parse(sessionStorage.getItem('ghx-cache-'+k)||'null');
+  return v&&Date.now()-v.at<600000?v.data:null}catch(e){return null}},
+  set(k,data){try{sessionStorage.setItem('ghx-cache-'+k,JSON.stringify({at:Date.now(),data}))}catch(e){}}};
 let toastTimer;
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2600);}
@@ -199,13 +202,35 @@ function renderTop(){
   const top=[...originals()].sort((a,b)=>b.stargazers_count-a.stargazers_count).slice(0,6);
   $('#topRepos').innerHTML=top.length?top.map(repoCard).join(''):'<p class="muted">No original repositories loaded.</p>';
   bindRepoCards($('#topRepos'));}
+function derivedTags(){
+  const stop=new Set(['the','and','for','with','app','web','using','your','this','that','from','into','github','repo','project','simple','based','online','free','open','source','tool','tools','system','management','website','site','page','user','users','data','file','files','code','new','all','one','api']);
+  const counts={};
+  const add=(t,w)=>{t=String(t||'').toLowerCase().replace(/[^a-z0-9+#.-]/g,'');if(t.length<3||stop.has(t))return;counts[t]=(counts[t]||0)+w;};
+  originals().forEach(r=>{
+    if(r.language)add(r.language,2);
+    (r.name||'').split(/[-_\s]+/).forEach(t=>add(t,2));
+    (r.description||'').split(/[^A-Za-z0-9+#.-]+/).forEach(t=>add(t,1));
+  });
+  return Object.entries(counts).filter(([,c])=>c>=3).sort((a,b)=>b[1]-a[1]).slice(0,24);
+}
 function renderTopicsHealth(){
   const topics={};originals().forEach(r=>(r.topics||[]).forEach(t=>topics[t]=(topics[t]||0)+1));
-  const top=Object.entries(topics).sort((a,b)=>b[1]-a[1]).slice(0,24);
-  $('#topicCloud').innerHTML=top.length?top.map(([t,c])=>'<button type="button" class="chip" data-topic="'+esc(t)+'">'+esc(t)+' · '+c+'</button>').join('')
-    :'<span class="muted">No topics on original repositories.</span>';
-  $$('#topicCloud .chip').forEach(b=>b.addEventListener('click',()=>{
-    $('#topicFilter').value=b.dataset.topic;showView('repos');renderRepos();}));
+  const real=Object.entries(topics).sort((a,b)=>b[1]-a[1]).slice(0,24);
+  if(real.length){
+    $('#topicNote').textContent='GitHub topics set on your repositories. Click a topic to filter repositories.';
+    $('#topicCloud').innerHTML=real.map(([t,c])=>'<button type="button" class="chip" data-topic="'+esc(t)+'">'+esc(t)+' \u00b7 '+c+'</button>').join('');
+    $$('#topicCloud .chip').forEach(b=>b.addEventListener('click',()=>{
+      $('#topicFilter').value=b.dataset.topic;$('#repoSearch').value='';showView('repos');renderRepos();}));
+  }else{
+    const derived=derivedTags();
+    $('#topicNote').textContent='No GitHub topics are set on these repositories yet \u2014 showing tags derived from repository names, descriptions and languages. Click a tag to filter repositories.';
+    $('#topicCloud').innerHTML=derived.length?derived.map(([t,c])=>'<button type="button" class="chip" data-tag="'+esc(t)+'">'+esc(t)+' \u00b7 '+c+'</button>').join('')
+      :'<span class="muted">No tags could be derived from the loaded repositories.</span>';
+    $$('#topicCloud .chip').forEach(b=>b.addEventListener('click',()=>{
+      $('#repoSearch').value=b.dataset.tag;$('#topicFilter').value='';$('#typeFilter').value='all';
+      state.repoShown=30;showView('repos');renderRepos();
+      toast('Filtered repositories by tag: '+b.dataset.tag);}));
+  }
   const o=originals(),n=o.length||1;
   const pct=f=>Math.round(o.filter(f).length/n*100);
   const rows=[['Has description',pct(r=>r.description)],['Has license',pct(r=>r.license)],
@@ -214,6 +239,45 @@ function renderTopicsHealth(){
   $('#health').innerHTML=rows.map(([l,v])=>'<div class="bar-row"><span>'+l+'</span>'+
     '<span class="bar"><i style="width:'+v+'%"></i></span><strong>'+v+'%</strong></div>').join('')+
     '<p class="muted small">Open issues &amp; PRs across originals: '+fmt(totals(state.repos).issues)+'</p>';
+  renderInsightsExtras();
+}
+function insightRow(r,right){
+  return '<div class="mini"><div class="body"><button type="button" class="link-btn" data-repo="'+esc(r.full_name)+'"><strong>'+esc(r.name)+'</strong></button>'+
+   '<span>'+esc(r.description||r.language||'Repository')+'</span></div><strong class="accent-num">'+esc(right)+'</strong></div>';}
+function renderInsightsExtras(){
+  if(!$('#activityChart'))return;
+  const weeks=new Array(13).fill(0),today=new Date();today.setUTCHours(0,0,0,0);
+  let active=0;
+  state.repos.forEach(r=>{if(!r.pushed_at)return;const age=Math.floor((today-new Date(r.pushed_at))/864e5);
+    if(age>=0&&age<90){active++;weeks[12-Math.floor(age/7)]++;}});
+  const max=Math.max(...weeks,1),w=560,h=150,step=w/12;
+  const pts=weeks.map((c,i)=>(i*step).toFixed(1)+','+(h-12-(c/max)*(h-34)).toFixed(1)).join(' ');
+  $('#activityChart').innerHTML='<svg viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" aria-hidden="true">'+
+   '<polygon points="0,'+h+' '+pts+' '+w+','+h+'" fill="var(--accent)" opacity="0.16"></polygon>'+
+   '<polyline points="'+pts+'" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"></polyline>'+
+   weeks.map((c,i)=>'<circle cx="'+(i*step)+'" cy="'+(h-12-(c/max)*(h-34))+'" r="3.5" fill="var(--accent2)"><title>'+c+' repositories pushed that week</title></circle>').join('')+'</svg>'+
+   '<div class="pulse-foot"><span>90 days ago</span><span>Repositories pushed per week</span><span>Today</span></div>';
+  $('#bestWeek').textContent=fmt(Math.max(...weeks,0));
+  $('#active90').textContent=fmt(active);
+  const entries=langCounts(),total=originals().length||1;
+  $('#langTrend').innerHTML=entries.slice(0,8).map(([l,c])=>
+    '<button type="button" class="bar-row bar-btn" data-lang="'+esc(l==='Other'?'':l)+'"><span>'+esc(l)+'</span>'+
+    '<span class="bar"><i style="width:'+Math.round(c/total*100)+'%;background:'+(LANG_COLORS[l]||'var(--accent)')+'"></i></span>'+
+    '<strong>'+Math.round(c/total*100)+'%</strong></button>').join('')||'<p class="muted">No language data.</p>';
+  $$('#langTrend .bar-btn').forEach(b=>b.addEventListener('click',()=>{
+    $('#langFilter').value=b.dataset.lang;showView('repos');renderRepos();}));
+  const recent=[...state.repos].sort((a,b)=>new Date(b.pushed_at)-new Date(a.pushed_at)).slice(0,6);
+  $('#recentActive').innerHTML=recent.map(r=>insightRow(r,new Date(r.pushed_at).toLocaleDateString('en-CA',{month:'short',day:'numeric'}))).join('')||'<p class="muted">No repositories loaded.</p>';
+  const leaders=[...originals()].sort((a,b)=>b.stargazers_count-a.stargazers_count).slice(0,6);
+  $('#starLeaders').innerHTML=leaders.map(r=>insightRow(r,'\u2605 '+fmt(r.stargazers_count))).join('')||'<p class="muted">No repositories loaded.</p>';
+  const largest=[...state.repos].sort((a,b)=>(b.size||0)-(a.size||0)).slice(0,6);
+  $('#largestRepos').innerHTML=largest.map(r=>insightRow(r,fmt(r.size)+' KB')).join('')||'<p class="muted">No repositories loaded.</p>';
+  ['recentActive','starLeaders','largestRepos'].forEach(id=>bindRepoCards($('#'+id)));
+  const years={};originals().forEach(r=>{const y=new Date(r.created_at).getFullYear();if(y)years[y]=(years[y]||0)+1;});
+  const yEntries=Object.entries(years).sort(),yMax=Math.max(...Object.values(years),1);
+  $('#reposByYear').innerHTML=yEntries.map(([y,c])=>'<div class="bar-row"><span>'+esc(y)+'</span>'+
+    '<span class="bar"><i style="width:'+Math.round(c/yMax*100)+'%"></i></span><strong>'+fmt(c)+'</strong></div>').join('')
+    ||'<p class="muted">No creation dates loaded.</p>';
 }
 /* ---------- repos ---------- */
 function savedRepos(){return store.get('ghx-saved',[]);}
@@ -401,9 +465,11 @@ function renderRail(){
 }
 async function loadStarred(){
   if(state.starred){renderStarred();return;}
+  const cached=cache.get(state.user+'-starred');if(cached){state.starred=cached;$('#tabStarred').textContent=state.starred.length>=100?'100+':fmt(state.starred.length);renderStarred();return;}
   $('#starredList').innerHTML='<p class="muted">Loading starred repositories…</p>';
   try{state.starred=FIXTURE?fixtureData(state.user).starred:await apiPages('/users/'+state.user+'/starred',1);}
   catch(e){$('#starredList').innerHTML='<p class="muted">'+esc(e.message)+'</p>';return;}
+  cache.set(state.user+'-starred',state.starred);
   $('#tabStarred').textContent=state.starred.length>=100?'100+':fmt(state.starred.length);
   renderStarred();}
 function renderStarred(){
@@ -413,7 +479,7 @@ function renderStarred(){
   $('#starredList').innerHTML=shown.length?shown.map(repoRow).join(''):'<p class="muted">No starred repositories match.</p>';
   bindRepoCards($('#starredList'));
   $('#starredMore').hidden=list.length<=state.starredShown;}
-async function loadReleases(){
+async function loadReleases(force){
   const box=$('#releaseList');box.innerHTML='<p class="muted">Loading releases…</p>';
   try{
     let rels=[];
@@ -422,7 +488,7 @@ async function loadReleases(){
       const all=await Promise.all(top.map(r=>api('/repos/'+r.full_name+'/releases?per_page=3')
         .then(list=>list.map(x=>({...x,repo:r.name}))).catch(()=>[])));
       rels=all.flat().sort((a,b)=>new Date(b.published_at)-new Date(a.published_at)).slice(0,15);}
-    state.releases=rels;
+    state.releases=rels;cache.set(state.user+'-releases',rels);
     box.innerHTML=rels.length?rels.map((x,i)=>'<div class="item"><strong>'+esc(x.repo)+'</strong> '+
       '<button class="btn ghost" type="button" data-release="'+i+'">'+esc(x.tag_name)+'</button> '+esc(x.name||'')+
       ' <span class="muted">· '+new Date(x.published_at).toLocaleDateString('en-CA')+'</span></div>').join('')
@@ -430,12 +496,14 @@ async function loadReleases(){
     box.querySelectorAll('[data-release]').forEach(b=>b.addEventListener('click',()=>openRelease(state.releases[Number(b.dataset.release)])));
   }catch(e){box.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}}
 /* ---------- activity / bytes / search ---------- */
-async function loadActivity(){
-  const box=$('#activityList');box.innerHTML='<li class="muted">Loading activity…</li>';
+async function loadActivity(force){
+  const box=$('#activityList');const cached=!force&&cache.get(state.user+'-activity');
+  if(cached){state.activity=cached;state.activityShown=20;renderActivity();return;}
+  box.innerHTML='<li class="muted">Loading activity…</li>';
   try{state.activity=FIXTURE
       ?[{type:'PushEvent',repo:{name:state.user+'/project-1'},created_at:new Date().toISOString()},
         {type:'WatchEvent',repo:{name:'example/project'},created_at:new Date(Date.now()-864e5).toISOString()}]
-      :await apiPages('/users/'+state.user+'/events/public',2);}
+      :await apiPages('/users/'+state.user+'/events/public',1);cache.set(state.user+'-activity',state.activity);}
   catch(e){box.innerHTML='<li class="muted">'+esc(e.message)+'</li>';return;}
   state.activityShown=20;renderActivity();}
 function renderActivity(){
@@ -445,18 +513,22 @@ function renderActivity(){
     esc(e.repo?e.repo.name:'')+' <span class="muted">· '+new Date(e.created_at).toLocaleString('en-CA')+'</span></li>').join('')
     :'<li class="muted">No activity of this type in the loaded events.</li>';
   $('#activityMore').hidden=list.length<=state.activityShown;}
-async function loadLangBytes(){
-  const box=$('#langBytes');box.innerHTML='<p class="muted">Loading language bytes…</p>';
+async function loadLangBytes(force){
+  const box=$('#langBytes');const cached=!force&&cache.get(state.user+'-langbytes');
+  if(cached){renderLangBytes(cached);return;}
+  box.innerHTML='<p class="muted">Loading language bytes…</p>';
   try{let totalsMap={};
     if(FIXTURE)totalsMap={Python:52000,CSS:21000,JavaScript:18000,HTML:9000};
     else{const top=[...originals()].sort((a,b)=>b.stargazers_count-a.stargazers_count).slice(0,10);
       const all=await Promise.all(top.map(r=>api('/repos/'+r.full_name+'/languages').catch(()=>({}))));
       all.forEach(m=>Object.entries(m).forEach(([l,v])=>totalsMap[l]=(totalsMap[l]||0)+v));}
-    const total=Object.values(totalsMap).reduce((a,b)=>a+b,0)||1;
-    box.innerHTML=Object.entries(totalsMap).sort((a,b)=>b[1]-a[1]).slice(0,12).map(([l,v])=>
-      '<div class="bar-row"><span>'+esc(l)+'</span><span class="bar"><i style="width:'+Math.round(v/total*100)+'%"></i></span><strong>'+Math.round(v/total*100)+'%</strong></div>').join('')
-      ||'<p class="muted">No language data.</p>';
+    cache.set(state.user+'-langbytes',totalsMap);renderLangBytes(totalsMap);
   }catch(e){box.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}}
+function renderLangBytes(totalsMap){
+  const box=$('#langBytes'),total=Object.values(totalsMap).reduce((a,b)=>a+b,0)||1;
+  box.innerHTML=Object.entries(totalsMap).sort((a,b)=>b[1]-a[1]).slice(0,12).map(([l,v])=>
+    '<div class="bar-row"><span>'+esc(l)+'</span><span class="bar"><i style="width:'+Math.round(v/total*100)+'%"></i></span><strong>'+Math.round(v/total*100)+'%</strong></div>').join('')
+    ||'<p class="muted">No language data.</p>';}
 async function globalSearch(ev){
   ev.preventDefault();const q=$('#globalQuery').value.trim(),type=$('#globalType').value;
   const box=$('#globalResults');if(!q){toast('Type something to search');return;}
@@ -473,7 +545,7 @@ async function globalSearch(ev){
     box.querySelectorAll('[data-explore]').forEach(b=>b.addEventListener('click',()=>loadProfile(b.dataset.explore)));
     box.querySelectorAll('[data-open-repo]').forEach(b=>b.addEventListener('click',()=>openRepo(b.dataset.openRepo)));
   }catch(e){box.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}}
-async function loadTrending(){
+async function loadTrending(force){
   const days=Number($('#trendDays').value),box=$('#trendResults');
   box.innerHTML='<p class="muted">Loading trending search…</p>';
   try{let items;
@@ -586,7 +658,7 @@ function renderSavedViews(){
 function showView(view,opts){
   opts=opts||{};
   $$('[data-panel]').forEach(p=>p.classList.toggle('active',p.dataset.panel===view));
-  $$('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
+  $$('.nav button,.mobile-nav button[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
   $$('.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.view===view&&
     (!opts.people||b.dataset.people===opts.people)&&(!opts.discover||b.dataset.discover===opts.discover)));
   if(location.hash!=='#'+view)history.replaceState(null,'','#'+view);
@@ -606,6 +678,15 @@ function setDensity(density){
   document.documentElement.dataset.density=density;store.set('ghx-density',density);
   $('#densityBtn').textContent=density==='compact'?'Comfortable':'Compact';
   $('#densityBtn').setAttribute('aria-pressed',density==='compact');}
+/* ---------- auto-load everything (cached, quota-aware) ---------- */
+function autoLoadExtras(){
+  const user=state.user;
+  const jobs=[loadActivity(),loadLangBytes(),loadReleases(),loadTrending(),loadStarred(),
+    loadPeople(state.peopleTab||'followers')];
+  Promise.allSettled(jobs).then(()=>{
+    if(state.user===user)setStatus('Loaded '+fmt(state.repos.length)+' public repositories for '+state.profile.login+' · activity, languages, releases, starred and trending auto-loaded.');
+  });
+}
 /* ---------- load profile ---------- */
 async function loadProfile(user){
   user=(user||'').trim();if(!user){toast('Enter a GitHub username');return;}
@@ -628,6 +709,9 @@ async function loadProfile(user){
       api('/users/'+encodeURIComponent(user)+'/orgs?per_page=100')
         .then(o=>{state.orgs=o;$('#tabOrgs').textContent=fmt(o.length);renderRail();}).catch(()=>{});}
     renderProfile();renderRail();
+    $('#activityList').innerHTML='<li class="muted">Auto-loading recent activity…</li>';
+    $('#langBytes').innerHTML='<p class="muted">Auto-loading language bytes…</p>';
+    autoLoadExtras();
     const recent=[user,...store.get('ghx-recent',[]).filter(u=>u.toLowerCase()!==user.toLowerCase())].slice(0,6);
     store.set('ghx-recent',recent);renderRecent();
     setStatus('Loaded '+fmt(state.repos.length)+' public repositories for '+state.profile.login+
@@ -643,6 +727,7 @@ function init(){
   renderRecent();renderSavedViews();
   $('#searchForm').addEventListener('submit',e=>{e.preventDefault();loadProfile($('#userInput').value);});
   $('#refreshBtn').addEventListener('click',()=>loadProfile(state.user));
+  $('#mobileProfile').addEventListener('click',()=>{showView('overview');window.scrollTo({top:0,behavior:'smooth'});});
   $('#viewProfile').addEventListener('click',openProfileDetail);
   const profileLink=()=>location.origin+location.pathname+'?user='+encodeURIComponent(state.user)+'#insights';
   $('#copyLink').addEventListener('click',()=>copyText(profileLink(),'Profile link copied'));
@@ -657,7 +742,7 @@ function init(){
   $('#compareClose').addEventListener('click',()=>$('#compareDialog').close());
   $('#compareForm').addEventListener('submit',compare);
   $('#repoClose').addEventListener('click',()=>$('#repoDialog').close());
-  $$('.nav button,.tabs button').forEach(b=>b.addEventListener('click',()=>
+  $$('.nav button,.tabs button,.mobile-nav button[data-view]').forEach(b=>b.addEventListener('click',()=>
     showView(b.dataset.view,{people:b.dataset.people,discover:b.dataset.discover})));
   $$('[data-goto]').forEach(b=>b.addEventListener('click',()=>
     showView(b.dataset.goto,{people:b.dataset.people})));
@@ -676,13 +761,13 @@ function init(){
     state.repoShown=30;renderRepos();toast('Filters cleared');});
   $('#saveViewBtn').addEventListener('click',saveView);
   $('#saveViewBtn2').addEventListener('click',saveView);
-  $('#activityBtn').addEventListener('click',loadActivity);
-  $('#activityFilter').addEventListener('change',()=>{if(state.activity.length)renderActivity();});
+  $('#activityBtn').addEventListener('click',()=>loadActivity(true));
+  $('#activityFilter').addEventListener('change',()=>{if(state.activity.length)renderActivity();else loadActivity();});
   $('#activityMore').addEventListener('click',()=>{state.activityShown+=20;renderActivity();});
-  $('#langBytesBtn').addEventListener('click',loadLangBytes);
-  $('#releasesBtn').addEventListener('click',loadReleases);
+  $('#langBytesBtn').addEventListener('click',()=>loadLangBytes(true));
+  $('#releasesBtn').addEventListener('click',()=>loadReleases(true));
   $('#globalForm').addEventListener('submit',globalSearch);
-  $('#trendBtn').addEventListener('click',loadTrending);
+  $('#trendBtn').addEventListener('click',()=>loadTrending(true));
   $('#lightBtn').addEventListener('click',()=>setTheme('light'));
   $('#darkBtn').addEventListener('click',()=>setTheme('dark'));
   $('#accentSelect').addEventListener('change',e=>setAccent(e.target.value));
