@@ -106,3 +106,37 @@ test('topics, top repos, health, JSON export and summary are accurate', async ()
   const rate=await loadRateLimit({fetcher:async()=>json({resources:{core:{limit:60,remaining:42,reset:123}}})});
   assert.deepEqual(rate,{limit:60,remaining:42,reset:123});
 });
+
+test('profile extras, trending, search, releases and language bytes use public endpoints', async () => {
+  const { loadProfileExtras, loadTrending, trendingQuery, searchGitHub, loadReleases, loadLanguageBytes, formatBytes, gistTitle } = await import('../site/github.js');
+  const calls = [];
+  const fetcher = async url => {
+    calls.push(url);
+    if (url.includes('/followers')) return json([{ login: 'fan' }]);
+    if (url.includes('/following')) return json([{ login: 'mentor' }]);
+    if (url.includes('/orgs')) return json([{ login: 'acme' }]);
+    if (url.includes('/gists')) return json([{ description: '', files: { 'a.js': {} } }]);
+    if (url.includes('/starred')) return json([{ name: 'starred-repo' }]);
+    if (url.includes('/search/repositories')) return json({ items: [{ full_name: 'a/b' }] });
+    if (url.includes('/search/users')) return json({ items: [{ login: 'someone' }] });
+    if (url.includes('/releases')) return json([{ tag_name: 'v1', published_at: '2026-01-02T00:00:00Z', html_url: 'https://github.com/octocat/beta/releases/v1' }]);
+    if (url.includes('/languages')) return json({ JavaScript: 2048, CSS: 1024 });
+    return json({}, 404);
+  };
+  const extras = await loadProfileExtras('octocat', { fetcher });
+  assert.equal(extras.followers[0].login, 'fan');
+  assert.equal(extras.organizations[0].login, 'acme');
+  assert.equal(gistTitle(extras.gists[0]), 'a.js');
+  assert.equal(extras.errors.length, 0);
+  assert.match(trendingQuery(30, new Date('2026-12-31T00:00:00Z')), /created:>2026-12-01 stars:>20/);
+  assert.equal(trendingQuery(999, new Date('2026-12-31T00:00:00Z')), trendingQuery(30, new Date('2026-12-31T00:00:00Z')));
+  assert.equal((await loadTrending(7, { fetcher }))[0].full_name, 'a/b');
+  assert.equal((await searchGitHub('hello world', 'users', { fetcher }))[0].login, 'someone');
+  await assert.rejects(searchGitHub('  ', 'users', { fetcher }), /search term/);
+  const releases = await loadReleases('octocat', sample, { fetcher });
+  assert.ok(releases.length >= 1); assert.equal(releases[0].tag_name, 'v1'); assert.ok(releases[0].repo);
+  const bytes = await loadLanguageBytes('octocat', sample, { fetcher });
+  assert.equal(bytes.sampled, 3); assert.equal(bytes.languages.JavaScript, 6144);
+  assert.equal(formatBytes(2048), '2.0 KB'); assert.equal(formatBytes(512), '512 B');
+  assert.ok(calls.every(u => u.startsWith('https://api.github.com/')));
+});

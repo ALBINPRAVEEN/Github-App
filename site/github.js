@@ -9,7 +9,7 @@ export function validUsername(value) {
 export function safeGithubUrl(value, avatar = false) {
   try {
     const url = new URL(value);
-    const hosts = avatar ? ['avatars.githubusercontent.com', 'github.com'] : ['github.com'];
+    const hosts = avatar ? ['avatars.githubusercontent.com', 'github.com'] : ['github.com', 'gist.github.com'];
     return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
       hosts.includes(url.hostname) ? url.href : null;
   } catch {
@@ -204,4 +204,86 @@ export async function loadRateLimit({signal, fetcher=fetch}={}) {
   const core = data?.resources?.core || data?.rate;
   if (!core) throw new GitHubError('Rate limit data unavailable.', 502);
   return { limit: core.limit||0, remaining: core.remaining||0, reset: core.reset||0 };
+}
+
+// --- Public profile extras (followers, orgs, gists, starred, trending) ---
+const USER_LISTS = {
+  followers: u => '/users/' + u + '/followers?per_page=100',
+  following: u => '/users/' + u + '/following?per_page=100',
+  organizations: u => '/users/' + u + '/orgs?per_page=100',
+  gists: u => '/users/' + u + '/gists?per_page=100',
+  starred: u => '/users/' + u + '/starred?per_page=100',
+};
+export async function loadUserList(username, kind, { signal, fetcher = fetch } = {}) {
+  if (!validUsername(username)) throw new GitHubError('Enter a valid GitHub username.', 400);
+  if (!USER_LISTS[kind]) throw new GitHubError('Unknown profile list.', 400);
+  const data = await request(USER_LISTS[kind](encodeURIComponent(username)), signal, fetcher);
+  if (!Array.isArray(data)) throw new GitHubError('Unexpected response from GitHub.', 502);
+  return data;
+}
+export async function loadProfileExtras(username, { signal, fetcher = fetch } = {}) {
+  const kinds = Object.keys(USER_LISTS);
+  const settled = await Promise.allSettled(kinds.map(kind => loadUserList(username, kind, { signal, fetcher })));
+  const extras = {}, errors = [];
+  kinds.forEach((kind, i) => {
+    if (settled[i].status === 'fulfilled') extras[kind] = settled[i].value;
+    else { extras[kind] = []; errors.push({ name: kind, message: settled[i].reason?.message || 'Unavailable' }); }
+  });
+  return { ...extras, errors };
+}
+export function trendingQuery(days = 30, now = new Date()) {
+  const span = [7, 30, 90].includes(Number(days)) ? Number(days) : 30;
+  const since = new Date(now); since.setUTCDate(since.getUTCDate() - span);
+  return 'created:>' + since.toISOString().slice(0, 10) + ' stars:>20';
+}
+export async function loadTrending(days = 30, { signal, fetcher = fetch, now = new Date() } = {}) {
+  const q = encodeURIComponent(trendingQuery(days, now));
+  const data = await request('/search/repositories?q=' + q + '&sort=stars&order=desc&per_page=8', signal, fetcher);
+  if (!Array.isArray(data?.items)) throw new GitHubError('Unexpected trending response.', 502);
+  return data.items;
+}
+export async function searchGitHub(query, type = 'repositories', { signal, fetcher = fetch } = {}) {
+  const q = String(query || '').trim().slice(0, 120);
+  if (!q) throw new GitHubError('Enter a search term.', 400);
+  const kind = type === 'users' ? 'users' : 'repositories';
+  const data = await request('/search/' + kind + '?q=' + encodeURIComponent(q) + '&per_page=12', signal, fetcher);
+  if (!Array.isArray(data?.items)) throw new GitHubError('Unexpected search response.', 502);
+  return data.items;
+}
+export async function loadReleases(owner, repos, { signal, fetcher = fetch, limit = 5 } = {}) {
+  if (!validUsername(owner)) throw new GitHubError('Invalid repository owner.', 400);
+  const targets = topRepositories(repos || [], limit).filter(r => validRepoName(r.name));
+  const settled = await Promise.allSettled(targets.map(r =>
+    request('/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(r.name) + '/releases?per_page=3', signal, fetcher)
+      .then(list => (Array.isArray(list) ? list : []).map(rel => ({ ...rel, repo: r.name })))));
+  const releases = settled.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+  return releases.sort((a, b) => String(b.published_at || '').localeCompare(String(a.published_at || ''))).slice(0, 12);
+}
+export async function loadLanguageBytes(owner, repos, { signal, fetcher = fetch, limit = 10 } = {}) {
+  if (!validUsername(owner)) throw new GitHubError('Invalid repository owner.', 400);
+  const targets = topRepositories(repos || [], limit).filter(r => validRepoName(r.name));
+  const settled = await Promise.allSettled(targets.map(r =>
+    request('/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(r.name) + '/languages', signal, fetcher)));
+  const totals = {};
+  let sampled = 0;
+  for (const r of settled) {
+    if (r.status !== 'fulfilled' || !r.value || typeof r.value !== 'object') continue;
+    sampled++;
+    for (const [name, bytes] of Object.entries(r.value)) {
+      if (Number.isFinite(bytes) && bytes > 0) totals[name] = (totals[name] || 0) + bytes;
+    }
+  }
+  return { languages: totals, sampled, requested: targets.length };
+}
+export function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return n + ' B';
+  if (n < 1024 ** 2) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1024 ** 3) return (n / 1024 ** 2).toFixed(1) + ' MB';
+  return (n / 1024 ** 3).toFixed(2) + ' GB';
+}
+export function gistTitle(gist) {
+  if (gist?.description) return gist.description;
+  const files = gist?.files ? Object.keys(gist.files) : [];
+  return files[0] || 'Untitled gist';
 }
