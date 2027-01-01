@@ -89,6 +89,9 @@ export function filterRepos(repos, query = '', kind = 'original', sort = 'update
     stars: (a, b) => b.stargazers_count - a.stargazers_count,
     forks: (a, b) => b.forks_count - a.forks_count,
     issues: (a,b) => (b.open_issues_count||0)-(a.open_issues_count||0),
+    size: (a,b) => (b.size||0)-(a.size||0),
+    watchers: (a,b) => (b.watchers_count||0)-(a.watchers_count||0),
+    created: (a,b) => String(b.created_at||'').localeCompare(String(a.created_at||'')),
     pushed: (a,b) => String(b.pushed_at||'').localeCompare(String(a.pushed_at||'')),
     name: (a, b) => a.name.localeCompare(b.name),
     updated: (a, b) => String(b.updated_at).localeCompare(String(a.updated_at)),
@@ -102,11 +105,11 @@ export function validRepoName(value) {
 export async function loadRepoDetail(owner, repo, {signal, fetcher=fetch}={}) {
   if (!validUsername(owner) || !validRepoName(repo)) throw new GitHubError('Invalid repository identifier.',400);
   const path='/repos/'+encodeURIComponent(owner)+'/'+encodeURIComponent(repo);
-  const [languages,commits,releases]=await Promise.allSettled([
-    request(path+'/languages',signal,fetcher),request(path+'/commits?per_page=5',signal,fetcher),request(path+'/releases?per_page=3',signal,fetcher)
+  const [languages,commits,releases,contributors]=await Promise.allSettled([
+    request(path+'/languages',signal,fetcher),request(path+'/commits?per_page=5',signal,fetcher),request(path+'/releases?per_page=3',signal,fetcher),request(path+'/contributors?per_page=8',signal,fetcher)
   ]);
   const value=(r,def)=>r.status==='fulfilled'?r.value:def;
-  return {languages:value(languages,{}),commits:value(commits,[]),releases:value(releases,[]),errors:[['languages',languages],['commits',commits],['releases',releases]].filter(([,r])=>r.status==='rejected').map(([name,r])=>({name,message:r.reason?.message||'Unavailable'}))};
+  return {languages:value(languages,{}),commits:value(commits,[]),releases:value(releases,[]),contributors:value(contributors,[]),errors:[['languages',languages],['commits',commits],['releases',releases],['contributors',contributors]].filter(([,r])=>r.status==='rejected').map(([name,r])=>({name,message:r.reason?.message||'Unavailable'}))};
 }
 export async function loadEvents(username,{signal,fetcher=fetch}={}) {
   if(!validUsername(username))throw new GitHubError('Enter a valid GitHub username.',400);
@@ -121,8 +124,8 @@ export function repoPulse(repos,days=90,now=new Date()) {
   for(const r of repos){const d=new Date(r.pushed_at);if(!Number.isNaN(d.getTime())&&byDate.has(d.toISOString().slice(0,10)))byDate.get(d.toISOString().slice(0,10)).count++;}
   return counts;
 }
-export function filterAdvanced(repos,{query='',kind='original',sort='updated',language='all',status='all',saved=[],onlySaved=false}={}) {
-  const subset=repos.filter(r=>(language==='all'||(r.language||'Unclassified')===language)&&(status==='all'||(status==='archived'?r.archived===true:!r.archived))&&(!onlySaved||saved.includes(String(r.id))));
+export function filterAdvanced(repos,{query='',kind='original',sort='updated',language='all',status='all',saved=[],onlySaved=false,topic='all',homepage='all',license='all'}={}) {
+  const subset=repos.filter(r=>(language==='all'||(r.language||'Unclassified')===language)&&(status==='all'||(status==='archived'?r.archived===true:!r.archived))&&(!onlySaved||saved.includes(String(r.id)))&&(topic==='all'||(Array.isArray(r.topics)&&r.topics.includes(topic)))&&(homepage==='all'||(homepage==='yes'?Boolean(r.homepage):!r.homepage))&&(license==='all'||(license==='yes'?Boolean(r.license?.spdx_id&&r.license.spdx_id!=='NOASSERTION'):!(r.license?.spdx_id&&r.license.spdx_id!=='NOASSERTION'))));
   return filterRepos(subset,query,kind,sort);
 }
 export function languageBreakdown(languages) {
@@ -151,4 +154,54 @@ export function languageColor(name) {
   let hash = 0;
   for (const char of label) hash = (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0;
   return fallbackColors[hash % fallbackColors.length];
+}
+
+
+export function topicCounts(repos, limit = 12) {
+  const counts = new Map();
+  for (const repo of repos) for (const topic of Array.isArray(repo.topics) ? repo.topics : []) {
+    if (typeof topic === 'string' && topic) counts.set(topic, (counts.get(topic) || 0) + 1);
+  }
+  return [...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0, limit);
+}
+export function topRepositories(repos, limit = 5) {
+  return repos.filter(r=>!r.fork).slice().sort((a,b)=>(b.stargazers_count||0)-(a.stargazers_count||0)||(b.forks_count||0)-(a.forks_count||0)||a.name.localeCompare(b.name)).slice(0,limit);
+}
+export function repoInsights(repos) {
+  const originals = repos.filter(r=>!r.fork);
+  const pct = n => originals.length ? Math.round(n/originals.length*100) : 0;
+  const withDescription = originals.filter(r=>r.description).length;
+  const withLicense = originals.filter(r=>r.license?.spdx_id && r.license.spdx_id!=='NOASSERTION').length;
+  const withHomepage = originals.filter(r=>r.homepage).length;
+  const withTopics = originals.filter(r=>Array.isArray(r.topics)&&r.topics.length).length;
+  return {
+    total: originals.length, withDescription, withLicense, withHomepage, withTopics,
+    descriptionPercent: pct(withDescription), licensePercent: pct(withLicense),
+    homepagePercent: pct(withHomepage), topicsPercent: pct(withTopics),
+    archived: originals.filter(r=>r.archived).length,
+    openIssues: originals.reduce((s,r)=>s+(Number(r.open_issues_count)||0),0),
+    totalSizeKb: originals.reduce((s,r)=>s+(Number(r.size)||0),0),
+  };
+}
+export function exportReposJson(profile, repos) {
+  return JSON.stringify({ exportedAt: new Date().toISOString(), profile: profile ? {
+    login: profile.login, name: profile.name || null, publicRepos: profile.public_repos,
+    followers: profile.followers, following: profile.following, profileUrl: safeGithubUrl(profile.html_url),
+  } : null, repositories: repos.map(r=>({
+    name:r.name, description:r.description||null, language:r.language||null,
+    topics:Array.isArray(r.topics)?r.topics:[], stars:r.stargazers_count||0, forks:r.forks_count||0,
+    openIssuesAndPrs:r.open_issues_count||0, archived:Boolean(r.archived), fork:Boolean(r.fork),
+    license:r.license?.spdx_id||null, homepage:r.homepage||null, lastPush:r.pushed_at||null,
+    url:safeGithubUrl(r.html_url),
+  })) }, null, 2);
+}
+export function profileSummary(profile, repos) {
+  const s = summarize(repos);
+  return `${profile.name||profile.login} (@${profile.login}) — ${profile.public_repos||0} public repos, ${s.original} original loaded, ${s.stars} stars, ${s.forks} forks, ${profile.followers||0} followers. Top languages: ${s.languages.map(([n,c])=>`${n} (${c})`).join(', ')||'none'}.`;
+}
+export async function loadRateLimit({signal, fetcher=fetch}={}) {
+  const data = await request('/rate_limit', signal, fetcher);
+  const core = data?.resources?.core || data?.rate;
+  if (!core) throw new GitHubError('Rate limit data unavailable.', 502);
+  return { limit: core.limit||0, remaining: core.remaining||0, reset: core.reset||0 };
 }

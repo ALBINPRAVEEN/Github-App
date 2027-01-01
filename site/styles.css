@@ -317,3 +317,14 @@ button.legend-row:hover, .legend-row[aria-pressed="true"] { background: var(--so
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Added features, same visual language */
+.recent-profiles { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.recent-profiles .small-button { font-size: 11px; padding: 7px 9px; }
+.extra-insights { margin-top: 14px; }
+.topic-list { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
+.topic-list .small-button { font-size: 11px; padding: 7px 10px; }
+.event-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.rate-button { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-weight: 700; }
+.rate-button:hover { text-decoration: underline; }
+@media (max-width: 740px) { .event-tools { width: 100%; } .event-tools .control { flex: 1; } }
