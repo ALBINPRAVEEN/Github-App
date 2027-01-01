@@ -1,6 +1,7 @@
-const test=require('node:test');const assert=require('node:assert');
-const fs=require('node:fs');const path=require('node:path');
-const root=path.join(__dirname,'..');
+import test from 'node:test';import assert from 'node:assert';
+import fs from 'node:fs';import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=path.join(path.dirname(fileURLToPath(import.meta.url)),'..');
 const html=fs.readFileSync(path.join(root,'site/index.html'),'utf8');
 const css=fs.readFileSync(path.join(root,'site/styles.css'),'utf8');
 const js=fs.readFileSync(path.join(root,'site/app.js'),'utf8');
