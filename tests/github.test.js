@@ -18,9 +18,9 @@ test('all views and feature panels exist',()=>{
     'releaseList','savedViews','sharePng','compareDialog','repoDialog'])
     assert.ok(html.includes('id="'+id+'"'),id);
 });
-test('matte charcoal periwinkle theme with matching light theme',()=>{
-  assert.ok(css.includes('--bg:#12131A'));assert.ok(css.includes('--panel:#1A1C26'));
-  assert.ok(css.includes('--accent:#8B7CFF'));assert.ok(css.includes('#C4B5FD'));assert.ok(css.includes('#E8EAF0'));
+test('old purple theme with matching light theme on current UI',()=>{
+  assert.ok(css.includes('--bg:#101526'));assert.ok(css.includes('--panel:#1c2539'));
+  assert.ok(css.includes('--accent:#7c5cff'));assert.ok(css.includes('#b8a7ff'));assert.ok(css.includes('#ecf1ff'));assert.ok(css.includes('--bg:#eef1fb'));assert.ok(!css.includes('#12131A'));assert.ok(!css.includes('#8B7CFF'));
   assert.ok(css.includes('html[data-theme="light"]'));
   assert.ok(css.includes('prefers-reduced-motion'));
   for(const bp of ['1280px','900px','480px'])assert.ok(css.includes(bp),bp);
