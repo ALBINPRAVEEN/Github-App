@@ -1,232 +1,273 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Explore public GitHub profiles, repositories, followers, organizations, gists, starred projects, releases and insights in a premium responsive dashboard.">
-  <meta name="theme-color" content="#0b0718">
-  <title>GitHub Explorer — Alby</title>
-  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css">
-  <link rel="manifest" href="./manifest.webmanifest">
-  <script type="module" src="./app.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GitHub Explorer — Alby</title>
+<meta name="description" content="Explore any public GitHub profile: repositories, insights, languages, people, gists, starred projects and releases.">
+<meta name="theme-color" content="#17181c">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css?v=3">
+<script>
+try{var t=localStorage.getItem('ghx-theme');if(t)document.documentElement.dataset.theme=t;
+var a=localStorage.getItem('ghx-accent');if(a)document.documentElement.dataset.accent=a;
+var d=localStorage.getItem('ghx-density');if(d)document.documentElement.dataset.density=d;}catch(e){}
+</script>
 </head>
 <body>
-  <div class="shell">
-    <aside>
-      <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">&lt;/&gt;</span><span>GitHub Explorer<small>BY ALBY</small></span></a>
-      <form class="search" id="profile-search">
-        <label class="sr-only" for="username">GitHub username</label>
-        <span aria-hidden="true">⌕</span>
-        <input id="username" name="username" placeholder="Search username  ( / )" value="ALBINPRAVEEN" autocomplete="off" required maxlength="39">
-        <button class="search-button" aria-label="Search GitHub profile" type="submit">→</button>
-      </form>
-      <div id="recent-profiles" class="recent-profiles" hidden></div>
-      <div id="profile" class="profile" hidden>
-        <span class="avatar-wrap"><img class="avatar" id="avatar" alt="" width="132" height="132" referrerpolicy="no-referrer"><i id="hireable-dot" class="hireable-dot" hidden title="Open to work (hireable on GitHub)"></i></span>
-        <h1 id="name"></h1>
-        <p id="handle"></p>
-        <p id="bio" class="bio" hidden></p>
-        <div class="profile-meta" id="profile-meta"></div>
-        <p class="date" id="joined"></p>
-        <div class="follow-counts">
-          <button type="button" id="followers-count" class="follow-count"><strong>0</strong><small>Followers</small></button>
-          <button type="button" id="following-count" class="follow-count"><strong>0</strong><small>Following</small></button>
-          <span class="follow-count static"><strong id="gists-count">0</strong><small>Public gists</small></span>
-        </div>
-        <a class="button" id="profile-link" target="_blank" rel="noopener noreferrer">View GitHub profile ↗</a>
+<a class="skip" href="#main">Skip to content</a>
+<div id="fixtureBanner" class="fixture" hidden>Demo fixture data — add a username without <code>?fixture=1</code> for live GitHub data.</div>
+<div class="shell">
+  <aside class="sidebar panel" aria-label="Profile">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">&lt;/&gt;</span><div><strong>GitHub Explorer</strong><small>BY ALBY</small></div></div>
+    <form id="searchForm" class="search" role="search">
+      <label class="sr" for="userInput">GitHub username</label>
+      <input id="userInput" name="user" autocomplete="off" spellcheck="false" placeholder="Search username" value="ALBINPRAVEEN">
+      <button class="icon-btn accent" type="submit" aria-label="Explore profile">→</button>
+    </form>
+    <div id="recentChips" class="chips" aria-label="Recent profiles"></div>
+    <div class="profile">
+      <img id="avatar" alt="" width="112" height="112">
+      <h1 id="profileName">Loading…</h1>
+      <p id="profileLogin" class="muted"></p>
+      <p id="profileBio" class="bio"></p>
+      <ul id="profileMeta" class="meta"></ul>
+      <p id="profileJoined" class="muted small"></p>
+      <div class="profile-counts">
+        <button type="button" data-goto="people" data-people="followers"><strong id="countFollowers">–</strong><span>Followers</span></button>
+        <button type="button" data-goto="people" data-people="following"><strong id="countFollowing">–</strong><span>Following</span></button>
+        <button type="button" data-goto="people" data-people="gists"><strong id="countGists">–</strong><span>Public gists</span></button>
       </div>
-      <div class="profile-tools" id="profile-tools" hidden><button id="copy-profile" class="small-button" type="button">Copy profile link</button><button id="refresh-profile" class="small-button" type="button">Refresh</button></div>
-      <nav id="section-nav" class="section-nav" aria-label="Dashboard sections" hidden>
-        <a href="#overview"><span aria-hidden="true">◈</span>Overview</a>
-        <a href="#insights"><span aria-hidden="true">◉</span>Insights</a>
-        <a href="#repository-section"><span aria-hidden="true">▤</span>Repos</a>
-        <a href="#starred-section"><span aria-hidden="true">☆</span>Starred</a>
-        <a href="#people-section"><span aria-hidden="true">♙</span>People</a>
-        <a href="#discover-section"><span aria-hidden="true">⌕</span>Discover</a>
-      </nav>
-      <section class="side-panel" id="side-orgs-panel" hidden>
-        <div class="side-panel-head"><h3>Organizations</h3><a href="#orgs-panel">View all</a></div>
-        <div id="side-orgs" class="side-orgs"></div>
-      </section>
-      <section class="side-panel" id="highlights-panel" hidden>
-        <div class="side-panel-head"><h3>Highlights</h3></div>
-        <p class="desc">Derived from public data only.</p>
-        <div id="highlights" class="highlights"></div>
-      </section>
-      <section class="side-panel" id="saved-views-panel">
-        <div class="side-panel-head"><h3>Saved views</h3></div>
-        <p class="desc">Save this profile, filters and theme in your browser.</p>
-        <div class="saved-view-form">
-          <label class="sr-only" for="view-name">View name</label>
-          <input id="view-name" class="control" placeholder="View name" maxlength="40">
-          <button id="save-view" class="small-button" type="button">Save view</button>
-        </div>
-        <div id="saved-views" class="saved-views"></div>
-      </section>
-      <div id="side-detail" class="side-detail" hidden>
-        <div><span>Public repositories</span><strong id="side-repos"></strong></div>
-        <div><span>Following</span><strong id="following"></strong></div>
-        <div><span>Original repositories loaded</span><strong id="own"></strong></div>
+      <button id="viewProfile" class="btn primary block" type="button">View full profile</button>
+      <div class="row gap">
+        <button id="copyLink" class="btn grow" type="button">Copy profile link</button>
+        <button id="refreshBtn" class="btn grow" type="button">Refresh</button>
       </div>
-      <footer class="side-footer">Public GitHub data · No sign-in required<br><button type="button" id="rate-limit" class="rate-button">Check API limit</button> <span id="rate-result"></span><br><a href="https://albinpraveen.com/" target="_blank" rel="noopener noreferrer">Albin Praveen</a></footer>
-    </aside>
+    </div>
+    <nav class="nav" aria-label="Sections">
+      <button type="button" data-view="overview" class="active">◇ Overview</button>
+      <button type="button" data-view="insights">◎ Insights</button>
+      <button type="button" data-view="repos">▤ Repos</button>
+      <button type="button" data-view="starred">★ Starred</button>
+      <button type="button" data-view="people">◉ People</button>
+      <button type="button" data-view="discover">⌕ Discover</button>
+    </nav>
+    <dl class="side-stats">
+      <div><dt>Public repositories</dt><dd id="sideRepos">–</dd></div>
+      <div><dt>Following</dt><dd id="sideFollowing">–</dd></div>
+      <div><dt>Original repositories loaded</dt><dd id="sideOriginal">–</dd></div>
+    </dl>
+    <div class="side-foot">
+      <button id="apiLimitBtn" class="btn ghost block" type="button">Check API limit</button>
+      <p id="apiLimit" class="muted small" aria-live="polite"></p>
+      <p class="muted small">Public GitHub data · No sign-in required<br>Albin Praveen</p>
+    </div>
+  </aside>
 
-    <main>
-      <header class="top">
-        <div><h2 id="greeting">Developer overview</h2><p id="subtitle">Explore public profiles and repositories</p></div>
-        <div class="top-tools">
-          <label class="accent-picker">Accent
-            <select id="accent-select" class="control" aria-label="Accent color">
-              <option value="violet">Violet</option><option value="blue">Blue</option>
-              <option value="teal">Teal</option><option value="rose">Rose</option><option value="amber">Amber</option>
-            </select>
-          </label>
-          <button id="density-toggle" class="small-button" type="button" aria-pressed="false">Compact</button>
-          <div class="theme" role="group" aria-label="Color theme">
-            <button id="light-theme" type="button" aria-pressed="false">☀ Light</button>
-            <button id="dark-theme" type="button" aria-pressed="true">☾ Dark</button>
-          </div>
+  <main id="main" class="main" tabindex="-1">
+    <header class="topbar">
+      <div><h2 id="greeting">Good evening, ALBIN</h2><p class="muted">Public profile insights · <span id="greetingUser">ALBINPRAVEEN</span></p></div>
+      <div class="controls">
+        <label class="control">Accent
+          <select id="accentSelect" aria-label="Accent colour">
+            <option value="periwinkle">Periwinkle</option><option value="violet">Violet</option>
+            <option value="blue">Blue</option><option value="teal">Teal</option>
+            <option value="rose">Rose</option><option value="amber">Amber</option>
+          </select></label>
+        <button id="densityBtn" class="btn" type="button" aria-pressed="false">Compact</button>
+        <div class="segmented" role="group" aria-label="Theme">
+          <button id="lightBtn" type="button">☀ Light</button>
+          <button id="darkBtn" type="button" class="active">☾ Dark</button>
         </div>
-      </header>
-      <div class="notice" id="status" role="status" aria-live="polite">Loading GitHub profile…</div>
-      <div class="error notice" id="error" role="alert" hidden><span id="error-text"></span> <button id="retry" type="button">Retry</button></div>
-
-      <div id="dashboard" hidden>
-        <nav class="tabs" aria-label="Profile tabs">
-          <a href="#overview" class="tab active">Overview</a>
-          <a href="#repository-section" class="tab">Repositories <span id="tab-repos"></span></a>
-          <a href="#starred-section" class="tab">Starred <span id="tab-starred"></span></a>
-          <a href="#gists-section" class="tab">Gists <span id="tab-gists"></span></a>
-          <a href="#releases-section" class="tab">Releases</a>
-          <a href="#orgs-panel" class="tab">Organizations <span id="tab-orgs"></span></a>
-          <a href="#people-section" class="tab">Followers <span id="tab-followers"></span></a>
-        </nav>
-
-        <section class="profile-banner" id="overview"><div><p class="banner-kicker">PUBLIC GITHUB PROFILE</p><h2 id="banner-name"></h2><p id="banner-text"></p></div><div class="banner-actions"><button id="compare-open" class="small-button" type="button">Compare profiles</button><button id="export-repos" class="small-button" type="button">Export CSV ↓</button><button id="export-json" class="small-button" type="button">Export JSON ↓</button><button id="copy-summary" class="small-button" type="button">Copy summary</button></div></section>
-        <section class="metrics" id="metrics" aria-label="Profile statistics"></section>
-
-        <section class="panel pulse-panel"><div class="pulse-header"><div><h3>Repository pulse</h3><p class="desc">Latest push dates of loaded public repositories · last 90 UTC days. This is <strong>not</strong> a GitHub contribution calendar — public API data cannot reproduce one without sign-in.</p></div><div class="pulse-summary"><strong id="pulse-total">0</strong><small>repos pushed</small></div></div><div class="pulse-grid" id="pulse" role="group" aria-label="Repository push dates. Use arrow keys to move between dates."></div><div class="pulse-footer"><span>90 days ago</span><span>Today</span></div><div class="pulse-key"><span id="pulse-detail" aria-live="polite">Select a day to see its details</span><span>0</span><i class="pulse-cell" data-level="0"></i><i class="pulse-cell" data-level="1"></i><i class="pulse-cell" data-level="2"></i><i class="pulse-cell" data-level="3"></i><i class="pulse-cell" data-level="4"></i><span>4+</span></div></section>
-
-        <div class="section-heading" id="insights"><h2>Repository insights</h2><span>Original repositories</span></div>
-        <div class="insights">
-          <section class="panel">
-            <h3>Top languages</h3><p class="desc">Primary language by repository count. Click to filter.</p>
-            <div class="language-body"><div class="donut" id="donut" aria-hidden="true"><div class="donut-center"><strong id="languages-total"></strong><small>repositories</small></div></div><div class="legend" id="legend"></div></div>
-            <div class="bytes-box">
-              <div class="pulse-header"><div><h3>Language bytes</h3><p class="desc" id="bytes-desc">Aggregate source-code bytes across the top repositories (sampled to save API quota).</p></div><button id="load-bytes" class="small-button" type="button">Load bytes</button></div>
-              <div id="language-bytes"></div>
-            </div>
-          </section>
-          <section class="panel">
-            <h3>Repository breakdown</h3><p class="desc">Public projects and engagement</p>
-            <div class="activity-grid" id="activity"></div>
-          </section>
-        </div>
-        <div class="insights extra-insights">
-          <section class="panel"><h3>Pinned-style top repositories</h3><p class="desc">Most-starred original repositories loaded (GitHub pinned items need sign-in, so these are ranked by stars)</p><div id="top-repos"></div></section>
-          <section class="panel"><h3>Topics &amp; repository health</h3><p class="desc">Click a topic to filter repositories</p><div id="topics" class="topic-list"></div><div class="activity-grid" id="health"></div></section>
-        </div>
-
-        <div class="insights extra-insights">
-          <section class="panel" id="releases-section"><div class="pulse-header"><div><h3>Latest releases</h3><p class="desc">From the top original repositories</p></div><button id="load-releases" class="small-button" type="button">Refresh</button></div><div id="releases"><p class="desc">Loading releases…</p></div></section>
-          <section class="panel" id="gists-section"><h3>Recent gists</h3><p class="desc">Public gists by this profile</p><div id="gists"><p class="desc">Loading gists…</p></div></section>
-        </div>
-
-        <section class="panel extra-insights" id="starred-section">
-          <div class="pulse-header"><div><h3>Starred repositories</h3><p class="desc" id="starred-desc">Recently starred public repositories (first 100 loaded)</p></div>
-          <label class="sr-only" for="starred-filter">Filter starred repositories</label><input id="starred-filter" class="control" type="search" placeholder="Filter starred"></div>
-          <div id="starred" class="starred-grid"><p class="desc">Loading starred repositories…</p></div>
-          <button type="button" id="starred-more" class="more" hidden>Show more starred</button>
-        </section>
-
-        <section class="panel extra-insights" id="people-section">
-          <div class="pulse-header"><div><h3>People</h3><p class="desc">Followers and following (first 100 of each loaded). Click a person to explore them.</p></div>
-          <div class="theme" role="group" aria-label="People list">
-            <button id="people-followers" type="button" class="active" aria-pressed="true">Followers</button>
-            <button id="people-following" type="button" aria-pressed="false">Following</button>
-          </div></div>
-          <label class="sr-only" for="people-filter">Filter people</label><input id="people-filter" class="control people-filter" type="search" placeholder="Filter people">
-          <div id="people" class="people-grid"><p class="desc">Loading people…</p></div>
-          <button type="button" id="people-more" class="more" hidden>Show more people</button>
-        </section>
-
-        <section class="panel events-panel"><div class="pulse-header"><div><h3>Recent public activity</h3><p class="desc">Public events provided by GitHub; private activity is not included.</p></div><span class="event-tools"><label class="sr-only" for="event-filter">Activity type</label><select id="event-filter" class="control"><option value="all">All activity</option></select> <button class="small-button" id="load-events" type="button">Load activity</button></span></div><div id="events" aria-live="polite"></div><button type="button" id="events-more" class="more" hidden>Show more activity</button></section>
-
-        <section class="panel extra-insights" id="discover-section">
-          <h3>Discover on GitHub</h3><p class="desc">Search public repositories or users. Trending is an honest search approximation: newly created, highly-starred repositories — GitHub has no public trending API.</p>
-          <form id="global-search" class="global-search">
-            <label class="sr-only" for="global-query">Search GitHub</label>
-            <input id="global-query" class="control" type="search" placeholder="Search repositories, users, topics…" maxlength="120">
-            <label class="sr-only" for="global-type">Search type</label>
-            <select id="global-type" class="control"><option value="repositories">Repositories</option><option value="users">Users</option></select>
-            <button class="small-button" type="submit">Search</button>
-          </form>
-          <div id="global-results" aria-live="polite"></div>
-        </section>
-
-        <div class="section-heading repo-heading" id="repository-section">
-          <h2>Repositories</h2>
-          <div class="controls">
-            <label class="sr-only" for="repo-filter">Search repositories</label>
-            <input id="repo-filter" class="control" placeholder="Search repos" type="search">
-            <label class="sr-only" for="repo-type">Repository type</label>
-            <select id="repo-type" class="control"><option value="original">Original</option><option value="all">All repos</option><option value="forks">Forks</option></select>
-            <label class="sr-only" for="repo-sort">Sort repositories</label>
-            <select id="repo-sort" class="control"><option value="updated">Updated</option><option value="stars">Most stars</option><option value="forks">Most forks</option><option value="name">Name A–Z</option><option value="pushed">Latest push</option><option value="issues">Open issues &amp; PRs</option><option value="size">Largest size</option><option value="watchers">Most watchers</option><option value="created">Newest created</option></select>
-          </div>
-        </div>
-        <div class="advanced-controls"><label>Language <select id="language-filter" aria-label="Language" class="control"><option value="all">All languages</option></select></label><label>Status <select id="status-filter" aria-label="Repository status" class="control"><option value="all">All statuses</option><option value="active">Not archived</option><option value="archived">Archived</option></select></label><label>Topic <select id="topic-filter" aria-label="Topic" class="control"><option value="all">All topics</option></select></label><label>Homepage <select id="homepage-filter" aria-label="Homepage" class="control"><option value="all">Any</option><option value="yes">Has homepage</option><option value="no">No homepage</option></select></label><label>License <select id="license-filter" aria-label="License" class="control"><option value="all">Any</option><option value="yes">Has license</option><option value="no">No license</option></select></label><label class="saved-filter"><input id="saved-filter" type="checkbox"> Saved only</label><button type="button" id="clear-filters" class="small-button">Clear filters</button></div>
-        <p class="result-count" id="repo-count" aria-live="polite"></p>
-        <div class="repo-grid" id="repos"></div>
-        <button type="button" id="show-more" class="more" hidden>Show more repositories</button>
-        <p id="scope" class="caption">Statistics include original public repositories only. Fork counts are shown separately.</p>
+        <button id="installBtn" class="btn" type="button" hidden>Install app</button>
       </div>
-    </main>
+    </header>
 
-    <aside class="rail" id="rail" hidden>
-      <section class="panel share-panel">
-        <div class="pulse-header"><h3>Share Card</h3><span class="repo-badge">Preview</span></div>
-        <div class="share-card" id="share-card">
-          <div class="share-card-top"><span>&lt;/&gt; GitHub Explorer</span><span id="share-url"></span></div>
-          <img id="share-avatar" alt="" width="84" height="84" referrerpolicy="no-referrer">
-          <strong id="share-name"></strong>
-          <small id="share-handle"></small>
-          <div class="share-stats">
-            <span><strong id="share-followers">0</strong><small>Followers</small></span>
-            <span><strong id="share-following">0</strong><small>Following</small></span>
-            <span><strong id="share-stars">0</strong><small>Stars</small></span>
-            <span><strong id="share-repos">0</strong><small>Repos</small></span>
-          </div>
+    <div id="status" class="status" role="status" aria-live="polite">Loading public profile…</div>
+
+    <nav class="tabs" aria-label="Profile tabs">
+      <button type="button" data-view="overview" class="active">Overview</button>
+      <button type="button" data-view="repos">Repositories <span id="tabRepos"></span></button>
+      <button type="button" data-view="starred">Starred <span id="tabStarred"></span></button>
+      <button type="button" data-view="people" data-people="gists">Gists <span id="tabGists"></span></button>
+      <button type="button" data-view="discover" data-discover="releases">Releases</button>
+      <button type="button" data-view="people" data-people="orgs">Organizations <span id="tabOrgs"></span></button>
+      <button type="button" data-view="people" data-people="followers">Followers <span id="tabFollowers"></span></button>
+    </nav>
+
+    <section data-panel="overview" class="view active">
+      <div class="hero">
+        <div><p class="eyebrow">PUBLIC GITHUB PROFILE</p><h3 id="heroName">ALBIN PRAVEEN</h3>
+        <p id="heroSub" class="hero-sub"></p><p id="heroBadges" class="badges"></p></div>
+        <div class="hero-actions">
+          <button id="compareBtn" class="btn glass" type="button">Compare profiles</button>
+          <button id="exportCsv" class="btn glass" type="button">Export CSV ↓</button>
+          <button id="exportJson" class="btn glass" type="button">Export JSON ↓</button>
+          <button id="copySummary" class="btn glass" type="button">Copy summary</button>
         </div>
-        <div class="share-actions">
-          <button id="share-copy" class="small-button" type="button">Copy link</button>
-          <button id="share-png" class="small-button" type="button">PNG ↓</button>
-          <button id="share-embed" class="small-button" type="button">Embed</button>
+      </div>
+      <div class="metrics">
+        <article class="metric panel"><span>Public repos</span><strong id="mRepos">–</strong><small>All public repositories</small></article>
+        <article class="metric panel"><span>Followers</span><strong id="mFollowers">–</strong><small>Public profile</small></article>
+        <article class="metric panel"><span>Total stars</span><strong id="mStars">–</strong><small>Original repositories</small></article>
+        <article class="metric panel"><span>Total forks</span><strong id="mForks">–</strong><small>Original repositories</small></article>
+      </div>
+      <article class="panel card">
+        <div class="card-head"><div><h3>Repository pulse</h3>
+        <p class="muted small">Latest push dates of loaded public repositories · last 90 UTC days. This is <strong>not</strong> a GitHub contribution calendar — public API data cannot reproduce one without sign-in.</p></div>
+        <div class="pulse-total"><strong id="pulseTotal">–</strong><span>repos pushed</span></div></div>
+        <div id="pulseGrid" class="pulse" role="img" aria-label="Repository push activity for the last 90 days"></div>
+        <div class="pulse-foot"><span>90 days ago</span><span id="pulseDetail" aria-live="polite"></span><span>Today</span></div>
+      </article>
+      <div class="grid2">
+        <article class="panel card"><div class="card-head"><div><h3>Top languages</h3><p class="muted small">Primary language by repository count. Click to filter.</p></div></div>
+          <div class="donut-wrap"><div id="langDonut" class="donut"><div><strong id="langTotal">–</strong><span>repositories</span></div></div>
+          <ul id="langList" class="lang-list"></ul></div></article>
+        <article class="panel card"><div class="card-head"><div><h3>Repository breakdown</h3><p class="muted small">Public projects and engagement</p></div></div>
+          <div id="breakdown" class="breakdown"></div></article>
+      </div>
+      <article class="panel card"><div class="card-head"><div><h3>Top repositories</h3><p class="muted small">Most-starred originals — ranked by stars, not pinned items.</p></div>
+        <button class="btn ghost" type="button" data-goto="repos">View all →</button></div>
+        <div id="topRepos" class="repo-grid"></div></article>
+    </section>
+
+    <section data-panel="insights" class="view">
+      <div class="grid2">
+        <article class="panel card"><h3>Topics</h3><p class="muted small">Click a topic to filter repositories.</p><div id="topicCloud" class="chips"></div></article>
+        <article class="panel card"><h3>Repository health</h3><div id="health" class="health"></div></article>
+      </div>
+      <article class="panel card"><div class="card-head"><div><h3>Language bytes</h3>
+        <p class="muted small">Sampled from the top 10 original repositories. Loaded on demand because it uses API quota.</p></div>
+        <button id="langBytesBtn" class="btn" type="button">Load language bytes</button></div>
+        <div id="langBytes" class="bars"><p class="muted">Not loaded yet.</p></div></article>
+      <article class="panel card"><div class="card-head"><div><h3>Recent public activity</h3>
+        <p class="muted small">Public events only, loaded on demand.</p></div>
+        <div class="row gap"><select id="activityFilter" aria-label="Activity type">
+          <option value="">All activity</option><option>PushEvent</option><option>CreateEvent</option>
+          <option>WatchEvent</option><option>ForkEvent</option><option>IssuesEvent</option>
+          <option>PullRequestEvent</option><option>ReleaseEvent</option></select>
+        <button id="activityBtn" class="btn" type="button">Load activity</button></div></div>
+        <ul id="activityList" class="list"><li class="muted">Not loaded yet.</li></ul>
+        <button id="activityMore" class="btn ghost" type="button" hidden>Show more activity</button></article>
+    </section>
+
+    <section data-panel="repos" class="view">
+      <article class="panel card">
+        <div class="card-head"><div><h3>Repositories</h3><p id="repoCount" class="muted small"></p></div>
+        <div class="row gap"><button id="saveViewBtn" class="btn" type="button">Save view</button>
+        <button id="clearFilters" class="btn ghost" type="button">Clear filters</button></div></div>
+        <div class="filters">
+          <input id="repoSearch" type="search" placeholder="Search repositories" aria-label="Search repositories">
+          <select id="typeFilter" aria-label="Repository type"><option value="original">Original</option><option value="all">All</option><option value="forks">Forks</option></select>
+          <select id="sortSelect" aria-label="Sort repositories">
+            <option value="updated">Updated</option><option value="stars">Stars</option><option value="forks">Forks</option>
+            <option value="name">Name</option><option value="pushed">Latest push</option><option value="issues">Open issues &amp; PRs</option>
+            <option value="size">Largest size</option><option value="watchers">Most watchers</option><option value="created">Newest created</option></select>
+          <select id="langFilter" aria-label="Language"><option value="">All languages</option></select>
+          <select id="topicFilter" aria-label="Topic"><option value="">All topics</option></select>
+          <select id="statusFilter" aria-label="Status"><option value="">Any status</option><option value="active">Not archived</option><option value="archived">Archived</option></select>
+          <select id="licenseFilter" aria-label="License"><option value="">Any license</option><option value="has">Has license</option><option value="none">No license</option></select>
+          <select id="homeFilter" aria-label="Homepage"><option value="">Any homepage</option><option value="has">Has homepage</option><option value="none">No homepage</option></select>
+          <label class="check"><input id="savedOnly" type="checkbox"> Saved only</label>
         </div>
-        <p class="desc" id="share-note">PNG is generated in your browser from public data.</p>
-      </section>
+        <div id="repoList" class="repo-list"></div>
+        <button id="repoMore" class="btn block" type="button" hidden>Show more repositories</button>
+      </article>
+    </section>
 
-      <section class="panel" id="rail-followers-panel">
-        <div class="pulse-header"><h3>Followers</h3><a href="#people-section">View all →</a></div>
-        <div id="rail-followers"><p class="desc">Loading…</p></div>
-      </section>
+    <section data-panel="starred" class="view">
+      <article class="panel card"><div class="card-head"><div><h3>Starred repositories</h3>
+        <p class="muted small">First 100 loaded; filter locally.</p></div>
+        <input id="starredSearch" type="search" placeholder="Filter starred" aria-label="Filter starred repositories"></div>
+        <div id="starredList" class="repo-list"><p class="muted">Open this tab to load starred repositories.</p></div>
+        <button id="starredMore" class="btn block" type="button" hidden>Show more starred</button></article>
+    </section>
 
-      <section class="panel" id="orgs-panel">
-        <div class="pulse-header"><h3>Organizations</h3><span class="desc" id="orgs-count"></span></div>
-        <div id="organizations"><p class="desc">Loading…</p></div>
-      </section>
+    <section data-panel="people" class="view">
+      <div class="segmented wrap" role="group" aria-label="People lists">
+        <button type="button" data-people-tab="followers" class="active">Followers</button>
+        <button type="button" data-people-tab="following">Following</button>
+        <button type="button" data-people-tab="orgs">Organizations</button>
+        <button type="button" data-people-tab="gists">Gists</button>
+      </div>
+      <article class="panel card"><div class="card-head"><h3 id="peopleTitle">Followers</h3>
+        <input id="peopleSearch" type="search" placeholder="Filter list" aria-label="Filter people list"></div>
+        <div id="peopleList" class="people-grid"><p class="muted">Loading…</p></div>
+        <button id="peopleMore" class="btn block" type="button" hidden>Show more</button></article>
+    </section>
 
-      <section class="panel">
-        <div class="pulse-header"><div><h3>Trending search</h3><p class="desc">New, highly-starred repos (search approximation)</p></div>
-        <label class="sr-only" for="trending-days">Trending period</label>
-        <select id="trending-days" class="control"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></div>
-        <div id="trending"><p class="desc">Loading trending…</p></div>
-      </section>
-    </aside>
-  </div>
+    <section data-panel="discover" class="view">
+      <div class="grid2">
+        <article class="panel card"><h3>Global GitHub search</h3>
+          <form id="globalForm" class="row gap"><input id="globalQuery" class="grow" placeholder="Search repositories or users" aria-label="Global search query">
+          <select id="globalType" aria-label="Search type"><option value="repositories">Repositories</option><option value="users">Users</option></select>
+          <button class="btn primary" type="submit">Search</button></form>
+          <div id="globalResults" class="list"><p class="muted">Search all of GitHub, not just this profile.</p></div></article>
+        <article class="panel card"><h3>Trending search</h3>
+          <p class="muted small">GitHub has no official trending API — this is a labelled search approximation by stars in a date window.</p>
+          <div class="row gap"><select id="trendDays" aria-label="Trending window"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select>
+          <button id="trendBtn" class="btn" type="button">Load trending</button></div>
+          <div id="trendResults" class="list"><p class="muted">Not loaded yet.</p></div></article>
+      </div>
+      <article class="panel card" id="releasesCard"><div class="card-head"><div><h3>Latest releases</h3>
+        <p class="muted small">From the top original repositories, loaded on demand.</p></div>
+        <button id="releasesBtn" class="btn" type="button">Load releases</button></div>
+        <div id="releaseList" class="list"><p class="muted">Not loaded yet.</p></div></article>
+      <article class="panel card"><div class="card-head"><div><h3>Saved views</h3>
+        <p class="muted small">Profile + filters + theme + accent, stored in this browser.</p></div>
+        <button id="saveViewBtn2" class="btn" type="button">Save current view</button></div>
+        <div id="savedViews" class="list"></div></article>
+    </section>
+    <p class="muted small foot-note">Honest limits: unauthenticated GitHub quota applies · open-issues count includes pull requests · statistics cover original public repositories unless labelled · lists load the first 100 unless noted · no tokens or secrets are used.</p>
+  </main>
 
-  <dialog id="repo-dialog" class="detail-dialog" aria-labelledby="repo-title"><div class="dialog-header"><div><p class="banner-kicker">REPOSITORY INSIGHTS</p><h2 id="repo-title"></h2><p id="repo-description"></p></div><button id="repo-close" class="close-button" type="button" aria-label="Close repository details">×</button></div><div id="repo-detail-content"></div></dialog>
-  <dialog id="compare-dialog" class="detail-dialog" aria-labelledby="compare-title"><div class="dialog-header"><div><h2 id="compare-title">Compare public profiles</h2><p>Compare loaded public repository statistics without ranking developers by quality.</p></div><button id="compare-close" class="close-button" type="button" aria-label="Close comparison">×</button></div><form id="compare-form" class="compare-form"><input class="control" id="compare-user" placeholder="Another GitHub username" required maxlength="39" aria-label="Comparison username"><button class="small-button" type="submit">Compare</button></form><div id="compare-content" aria-live="polite"></div></dialog>
+  <aside class="rail" aria-label="Share and highlights">
+    <article class="panel card share-card">
+      <div class="card-head"><h3>Share Card</h3><span class="pill">Preview</span></div>
+      <div class="share-preview">
+        <div class="share-top"><span>&lt;/&gt; GitHub Explorer</span><span id="shareUrl">github.com/ALBINPRAVEEN</span></div>
+        <img id="shareAvatar" alt="" width="76" height="76">
+        <strong id="shareName">ALBIN PRAVEEN</strong><span id="shareSub" class="muted small"></span>
+        <div class="share-stats">
+          <div><strong id="shareFollowers">–</strong><span>Followers</span></div>
+          <div><strong id="shareFollowing">–</strong><span>Following</span></div>
+          <div><strong id="shareStars">–</strong><span>Stars</span></div>
+          <div><strong id="shareRepos">–</strong><span>Repos</span></div>
+        </div>
+      </div>
+      <div class="row gap wrap">
+        <button id="shareCopy" class="btn primary grow" type="button">Copy link</button>
+        <button id="sharePng" class="btn grow" type="button">PNG ↓</button>
+        <button id="shareEmbed" class="btn grow" type="button">Embed</button>
+      </div>
+      <p class="muted small">PNG is generated in your browser from public data.</p>
+    </article>
+    <article class="panel card"><div class="card-head"><h3>Followers</h3>
+      <button class="btn ghost" type="button" data-goto="people" data-people="followers">View all →</button></div>
+      <div id="railFollowers" class="mini-list"><p class="muted small">Loading…</p></div></article>
+    <article class="panel card"><div class="card-head"><h3>Organizations</h3>
+      <button class="btn ghost" type="button" data-goto="people" data-people="orgs">View all →</button></div>
+      <div id="railOrgs" class="mini-list"><p class="muted small">Loading…</p></div></article>
+    <article class="panel card"><div class="card-head"><h3>Trending search</h3>
+      <button class="btn ghost" type="button" data-goto="discover">Open →</button></div>
+      <div id="railTrend" class="mini-list"><p class="muted small">Load trending in Discover.</p></div></article>
+  </aside>
+</div>
+
+<dialog id="repoDialog" aria-labelledby="repoDialogTitle">
+  <div class="dialog-head"><h3 id="repoDialogTitle">Repository</h3>
+  <button id="repoClose" class="icon-btn" type="button" aria-label="Close repository details">✕</button></div>
+  <div id="repoDialogBody"></div>
+</dialog>
+<dialog id="compareDialog" aria-labelledby="compareTitle">
+  <div class="dialog-head"><h3 id="compareTitle">Compare profiles</h3>
+  <button id="compareClose" class="icon-btn" type="button" aria-label="Close compare">✕</button></div>
+  <form id="compareForm" class="row gap"><input id="compareUser" class="grow" placeholder="Another GitHub username" aria-label="Username to compare">
+  <button class="btn primary" type="submit">Compare</button></form>
+  <div id="compareBody"><p class="muted">Enter a public username to compare side by side.</p></div>
+</dialog>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="app.js?v=3" defer></script>
 </body>
 </html>

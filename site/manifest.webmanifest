@@ -1,1 +1,1 @@
-{"name":"GitHub Explorer — Alby","short_name":"GitHub Explorer","start_url":"./","display":"standalone","background_color":"#080514","theme_color":"#7c3aed","icons":[{"src":"./favicon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
+{"background_color":"#17181c","display":"standalone","icons":[{"purpose":"any","sizes":"any","src":"favicon.svg","type":"image/svg+xml"}],"name":"GitHub Explorer — Alby","short_name":"GitHub Explorer","start_url":".","theme_color":"#17181c"}

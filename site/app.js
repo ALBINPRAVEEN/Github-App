@@ -1,775 +1,712 @@
-import { DEFAULT_USER, validUsername, loadProfile, summarize, filterRepos, safeGithubUrl, filterAdvanced, repoPulse, exportReposCsv, languageBreakdown, loadRepoDetail, loadEvents, languageColor, topicCounts, topRepositories, repoInsights, exportReposJson, profileSummary, loadRateLimit, loadProfileExtras, loadTrending, searchGitHub, loadReleases, loadLanguageBytes, formatBytes, gistTitle } from './github.js';
-
-const $ = id => document.getElementById(id);
-const number = value => Number(value || 0).toLocaleString('en-CA');
-const PAGE_SIZE = 8;
-const state = { data: null, limit: PAGE_SIZE, controller: null, extras: null, peopleKind: 'followers', peopleLimit: 24, starredLimit: 12 };
-const cache = new Map(), detailCache = new Map();
-let detailController, eventController, compareController, extrasController, trendingController, globalController;
-let favorites=[];
-try { favorites=JSON.parse(localStorage.getItem('github-explorer-saved')||'[]'); if(!Array.isArray(favorites)) favorites=[]; }catch{}
-function toggleSaved(id){const key=String(id);favorites=favorites.includes(key)?favorites.filter(i=>i!==key):[...favorites,key];try{localStorage.setItem('github-explorer-saved',JSON.stringify(favorites));}catch{}renderRepos();}
-function matches(){return filterAdvanced(state.data?.repos||[],{query:$('repo-filter').value,kind:$('repo-type').value,sort:$('repo-sort').value,language:$('language-filter').value,status:$('status-filter').value,saved:favorites,onlySaved:$('saved-filter').checked,topic:$('topic-filter').value,homepage:$('homepage-filter').value,license:$('license-filter').value});}
-function dateOnly(value){const d=new Date(value);return Number.isNaN(d.getTime())?'—':d.toISOString().slice(0,10);}
-function action(text,fn,aria){const b=element('button','small-button',text);b.type='button';if(aria)b.setAttribute('aria-label',aria);b.addEventListener('click',fn);return b;}
-function safeLink(url,text){const href=safeGithubUrl(url);if(!href)return element('span','',text);const a=element('a','detail-link',text);a.href=href;a.target='_blank';a.rel='noopener noreferrer';return a;}
-
-
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
+'use strict';
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>Number(n||0).toLocaleString('en-CA');
+const LANG_COLORS={Python:'#5b8fd6',JavaScript:'#e8c37a',TypeScript:'#5b7fd6',CSS:'#a78bfa',HTML:'#e08a6d',Shell:'#5fd3a4',Java:'#d67a5b',C:'#9aa0ae','C++':'#e08ab4','C#':'#7ab86d',PHP:'#8b93c9',Go:'#5fc4d3',Rust:'#d69a5b',Ruby:'#d65b6d',Swift:'#e89a5b',Kotlin:'#a78bfa',Dart:'#5bc4d6'};
+const params=new URLSearchParams(location.search);
+const FIXTURE=params.get('fixture')==='1';
+const state={user:params.get('user')||'ALBINPRAVEEN',profile:null,repos:[],starred:null,people:{},gists:null,orgs:null,
+  activity:[],activityShown:20,repoShown:30,starredShown:30,peopleTab:'followers',peopleShown:30,partial:false};
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let toastTimer;
+function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2600);}
+function setStatus(msg,error){const s=$('#status');s.textContent=msg;s.classList.toggle('error',!!error);}
+function avatarSrc(url,login){if(url)return url;
+  const initial=esc((login||'?').charAt(0).toUpperCase());
+  return 'data:image/svg+xml;utf8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#33365c"/><text x="50" y="64" font-family="system-ui" font-size="44" font-weight="700" fill="#aab0ff" text-anchor="middle">'+initial+'</text></svg>');}
+function openDetail(title,html){$('#repoDialogTitle').textContent=title;
+  $('#repoDialogBody').innerHTML=html;const d=$('#repoDialog');if(!d.open)d.showModal();}
+function openProfileDetail(){const p=state.profile;if(!p)return;const t=totals(state.repos);
+  openDetail(p.name||p.login,
+   '<div class="mini"><img src="'+esc(avatarSrc(p.avatar_url,p.login))+'" alt="" width="64" height="64">'+
+   '<div class="body"><strong>@'+esc(p.login)+'</strong><span>'+esc(p.type||'User')+'</span></div></div>'+
+   '<p>'+esc(p.bio||'No bio')+'</p><div class="kv">'+
+   '<div><span>Public repos</span><strong>'+fmt(p.public_repos)+'</strong></div>'+
+   '<div><span>Original loaded</span><strong>'+fmt(t.original)+'</strong></div>'+
+   '<div><span>Stars</span><strong>'+fmt(t.stars)+'</strong></div>'+
+   '<div><span>Forks</span><strong>'+fmt(t.forks)+'</strong></div>'+
+   '<div><span>Followers</span><strong>'+fmt(p.followers)+'</strong></div>'+
+   '<div><span>Following</span><strong>'+fmt(p.following)+'</strong></div>'+
+   '<div><span>Public gists</span><strong>'+fmt(p.public_gists)+'</strong></div>'+
+   '<div><span>Location</span><strong>'+esc(p.location||'—')+'</strong></div>'+
+   '<div><span>Company</span><strong>'+esc(p.company||'—')+'</strong></div>'+
+   '<div><span>Website</span><strong>'+esc(p.blog||'—')+'</strong></div>'+
+   '<div><span>Joined</span><strong>'+new Date(p.created_at).toLocaleDateString('en-CA')+'</strong></div></div>'+
+   '<div class="row gap wrap"><button class="btn primary" type="button" id="detailRepos">View repositories</button>'+
+   '<button class="btn" type="button" id="detailCopyUser">Copy username</button></div>');
+  $('#detailRepos').addEventListener('click',()=>{$('#repoDialog').close();showView('repos');});
+  $('#detailCopyUser').addEventListener('click',()=>copyText(p.login,'Username copied'));}
+async function openGist(id){openDetail('Gist','<p class="muted">Loading gist…</p>');
+  try{let g;
+    if(FIXTURE)g={description:'Sample gist',files:{'note.md':{language:'Markdown',content:'# Sample gist\nEverything stays in the app.'}}};
+    else g=await api('/gists/'+encodeURIComponent(id));
+    openDetail(g.description||'Gist','<p class="muted small">Loaded inside GitHub Explorer.</p>'+
+     Object.entries(g.files||{}).map(([name,f])=>'<h4>'+esc(name)+' <span class="muted">· '+esc(f.language||'Text')+'</span></h4>'+
+      '<pre class="code">'+esc(f.content||'(content unavailable)')+'</pre>').join('')+
+     '<button class="btn" type="button" id="gistCopy">Copy gist text</button>');
+    $('#gistCopy').addEventListener('click',()=>copyText(
+      Object.values(g.files||{}).map(f=>f.content||'').join('\n\n'),'Gist text copied'));
+  }catch(e){openDetail('Gist','<p class="muted">'+esc(e.message)+'</p>');}}
+function openRelease(x){openDetail((x.repo?x.repo+' ':'')+x.tag_name,
+  '<p><strong>'+esc(x.name||x.tag_name)+'</strong></p><p class="muted small">Published '+
+  new Date(x.published_at).toLocaleString('en-CA')+'</p><pre class="code">'+
+  esc(x.body||'No release notes provided.')+'</pre>'+
+  '<button class="btn" type="button" id="releaseCopy">Copy release notes</button>');
+  $('#releaseCopy').addEventListener('click',()=>copyText(x.body||x.tag_name,'Release notes copied'));}
+async function copyText(text,msg){
+  try{await navigator.clipboard.writeText(text);}
+  catch(e){const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);
+    ta.select();document.execCommand('copy');ta.remove();}
+  toast(msg||'Copied');}
+function download(name,content,type){const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
+/* ---------- fixture (explicit ?fixture=1 only, labelled in UI) ---------- */
+function fixtureData(user){
+  const langs=['Python','CSS','JavaScript','HTML','Shell','TypeScript'];
+  const repos=Array.from({length:42},(_,i)=>({id:i+1,name:'project-'+(i+1),full_name:user+'/project-'+(i+1),
+    description:'Sample repository '+(i+1)+' for interface testing.',fork:i%6===5,archived:i%17===16,
+    language:langs[i%langs.length],stargazers_count:(42-i)*3,forks_count:i%9,watchers_count:(42-i)*2,
+    open_issues_count:i%7,size:120+i*37,topics:i%3?['web','ui']:['api'],license:i%4?{spdx_id:'MIT'}:null,
+    homepage:i%5?'https://example.com':'',html_url:'https://github.com/'+user+'/project-'+(i+1),
+    clone_url:'https://github.com/'+user+'/project-'+(i+1)+'.git',default_branch:'main',
+    created_at:new Date(Date.now()-(i+30)*864e5).toISOString(),
+    updated_at:new Date(Date.now()-i*36e5).toISOString(),
+    pushed_at:new Date(Date.now()-(i%80)*864e5).toISOString(),owner:{login:user}}));
+  const people=n=>Array.from({length:n},(_,i)=>({login:'user'+(i+1),avatar_url:'',html_url:'https://github.com/user'+(i+1),type:'User'}));
+  return{profile:{login:user,name:user==='ALBINPRAVEEN'?'ALBIN PRAVEEN':user,avatar_url:'',
+    bio:'A hacker does for love what others would not do for money.',location:'London, Ontario',
+    blog:'albinpraveen.com',company:'',twitter_username:'',hireable:false,
+    followers:61,following:0,public_repos:repos.length,public_gists:2,created_at:'2020-07-01T00:00:00Z',
+    html_url:'https://github.com/'+user},
+    repos,followers:people(12),following:people(4),orgs:[{login:'example-org',avatar_url:'',description:'Sample organization'}],
+    gists:[{id:'1',description:'Sample gist',html_url:'https://gist.github.com/1',files:{'note.md':{language:'Markdown'}},updated_at:new Date().toISOString()}],
+    starred:repos.slice(0,9)};
 }
-
-function setText(id, value) { $(id).textContent = value; }
-
-function theme(mode) {
-  const dark = mode === 'dark';
-  document.documentElement.classList.toggle('dark', dark);
-  for (const [id, active] of [['light-theme', !dark], ['dark-theme', dark]]) {
-    $(id).classList.toggle('active', active);
-    $(id).setAttribute('aria-pressed', String(active));
-  }
-  try { localStorage.setItem('github-explorer-theme', mode); } catch {}
+/* ---------- API ---------- */
+async function api(path){
+  if(FIXTURE)throw new Error('fixture');
+  const r=await fetch('https://api.github.com'+path,{headers:{Accept:'application/vnd.github+json'}});
+  if(r.status===403||r.status===429)throw new Error('GitHub API rate limit reached. Please wait a little and refresh.');
+  if(r.status===404)throw new Error('Not found on GitHub. Check the username and try again.');
+  if(!r.ok)throw new Error('GitHub API error ('+r.status+'). Please try again.');
+  return r.json();}
+async function apiPages(path,maxPages){
+  let out=[];for(let p=1;p<=(maxPages||1);p++){
+    const sep=path.includes('?')?'&':'?';
+    const page=await api(path+sep+'per_page=100&page='+p);
+    if(!Array.isArray(page)||!page.length)break;out=out.concat(page);
+    if(page.length<100)break;}
+  return out;}
+const originals=()=>state.repos.filter(r=>!r.fork);
+function totals(repos){const o=repos.filter(r=>!r.fork);return{
+  stars:o.reduce((a,r)=>a+(r.stargazers_count||0),0),
+  forks:o.reduce((a,r)=>a+(r.forks_count||0),0),
+  issues:o.reduce((a,r)=>a+(r.open_issues_count||0),0),original:o.length};}
+/* ---------- rendering ---------- */
+function greeting(){const h=new Date().getHours();
+  return h<12?'Good morning':h<18?'Good afternoon':'Good evening';}
+function renderProfile(){
+  const p=state.profile,t=totals(state.repos);
+  document.title='GitHub Explorer — '+p.login;
+  $('#greeting').textContent=greeting()+', '+(p.name||p.login).split(' ')[0].toUpperCase();
+  $('#greetingUser').textContent=p.login;
+  $('#avatar').src=p.avatar_url||'';$('#avatar').alt=p.login+' avatar';
+  $('#shareAvatar').src=p.avatar_url||'';
+  $('#profileName').textContent=p.name||p.login;
+  $('#profileLogin').textContent='@'+p.login;
+  $('#profileBio').textContent=p.bio||'';
+  const meta=[];
+  if(p.company)meta.push('▦ '+p.company);
+  if(p.location)meta.push('◎ '+p.location);
+  if(p.blog)meta.push('⌁ '+p.blog.replace(/^https?:\/\//,''));
+  if(p.twitter_username)meta.push('𝕏 @'+p.twitter_username);
+  if(p.hireable)meta.push('● Open to opportunities');
+  $('#profileMeta').innerHTML=meta.map(m=>'<li>'+esc(m)+'</li>').join('');
+  $('#profileJoined').textContent='Joined '+new Date(p.created_at).toLocaleDateString('en-CA',{month:'long',year:'numeric'});
+  $('#countFollowers').textContent=fmt(p.followers);$('#countFollowing').textContent=fmt(p.following);
+  $('#countGists').textContent=fmt(p.public_gists);
+  $('#avatar').src=avatarSrc(p.avatar_url,p.login);$('#shareAvatar').src=avatarSrc(p.avatar_url,p.login);
+  $('#sideRepos').textContent=fmt(p.public_repos);$('#sideFollowing').textContent=fmt(p.following);
+  $('#sideOriginal').textContent=fmt(t.original);
+  $('#tabRepos').textContent=fmt(p.public_repos);$('#tabGists').textContent=fmt(p.public_gists);
+  $('#tabFollowers').textContent=fmt(p.followers);
+  $('#heroName').textContent=(p.name||p.login).toUpperCase();
+  $('#heroSub').textContent='@'+p.login+(p.location?' · '+p.location:'')+' · '+fmt(p.public_repos)+' public repositories';
+  const badges=[];
+  if(t.stars>=1000)badges.push('★ 1,000+ stars');
+  if(t.original>=100)badges.push('▤ 100+ original projects');
+  if(p.followers>=50)badges.push('◉ 50+ followers');
+  const years=Math.floor((Date.now()-new Date(p.created_at))/315576e5);
+  if(years>=3)badges.push('◷ '+years+' years on GitHub');
+  $('#heroBadges').innerHTML=badges.map(b=>'<span class="badge">'+esc(b)+'</span>').join('');
+  $('#mRepos').textContent=fmt(p.public_repos);$('#mFollowers').textContent=fmt(p.followers);
+  $('#mStars').textContent=fmt(t.stars);$('#mForks').textContent=fmt(t.forks);
+  $('#shareUrl').textContent='github.com/'+p.login;
+  $('#shareName').textContent=p.name||p.login;
+  $('#shareSub').textContent='@'+p.login+(p.location?' · '+p.location:'');
+  $('#shareFollowers').textContent=fmt(p.followers);$('#shareFollowing').textContent=fmt(p.following);
+  $('#shareStars').textContent=fmt(t.stars);$('#shareRepos').textContent=fmt(p.public_repos);
+  renderPulse();renderLanguages();renderBreakdown();renderTop();renderTopicsHealth();renderRepoFilters();renderRepos();
 }
-
-let savedTheme;
-try { savedTheme = localStorage.getItem('github-explorer-theme'); } catch {}
-theme(savedTheme === 'light' ? 'light' : 'dark');
-$('light-theme').addEventListener('click', () => theme('light'));
-$('dark-theme').addEventListener('click', () => theme('dark'));
-
-function metric(label, value, detail, icon, tone) {
-  const card = element('article', 'metric');
-  card.dataset.tone = tone;
-  const symbol = element('span', 'metric-icon', icon);
-  symbol.setAttribute('aria-hidden', 'true');
-  card.append(element('span', 'metric-label', label), symbol,
-    element('strong', '', number(value)), element('small', '', detail));
-  return card;
+function renderPulse(){
+  const days=90,counts=new Array(days).fill(0),today=new Date();today.setUTCHours(0,0,0,0);
+  state.repos.forEach(r=>{if(!r.pushed_at)return;const d=new Date(r.pushed_at);d.setUTCHours(0,0,0,0);
+    const idx=days-1-Math.round((today-d)/864e5);if(idx>=0&&idx<days)counts[idx]++;});
+  $('#pulseTotal').textContent=fmt(counts.reduce((a,b)=>a+b,0));
+  $('#pulseGrid').innerHTML=counts.map((c,i)=>{
+    const date=new Date(today-(days-1-i)*864e5).toISOString().slice(0,10);
+    const lvl=c===0?'':c===1?'l1':c===2?'l2':c<=4?'l3':'l4';
+    return '<button type="button" class="'+lvl+'" data-date="'+date+'" data-count="'+c+'" aria-label="'+date+': '+c+' repositories pushed" title="'+date+' · '+c+' repos pushed"></button>';}).join('');
+  $$('#pulseGrid button').forEach(b=>b.addEventListener('click',()=>{
+    $('#pulseDetail').textContent=b.dataset.date+' · '+b.dataset.count+' repos last pushed';}));
 }
-
-
-let recent=[]; try{recent=JSON.parse(localStorage.getItem('github-explorer-recent')||'[]');if(!Array.isArray(recent))recent=[];}catch{}
+function langCounts(){const m={};originals().forEach(r=>{const l=r.language||'Other';m[l]=(m[l]||0)+1;});
+  return Object.entries(m).sort((a,b)=>b[1]-a[1]);}
+function renderLanguages(){
+  const entries=langCounts(),total=originals().length||1;
+  const top=entries.slice(0,5),other=entries.slice(5).reduce((a,e)=>a+e[1],0);
+  const shown=other?top.concat([['Other',other]]):top;
+  let acc=0;const stops=shown.map(([l,c])=>{const from=acc/total*360;acc+=c;
+    return (LANG_COLORS[l]||'#9aa0ae')+' '+from+'deg '+(acc/total*360)+'deg';});
+  $('#langDonut').style.background=stops.length?'conic-gradient('+stops.join(',')+')':'var(--panel3)';
+  $('#langTotal').textContent=fmt(originals().length);
+  $('#langList').innerHTML=shown.map(([l,c])=>'<li><button type="button" data-lang="'+esc(l==='Other'?'':l)+'">'+
+    '<span class="dot" style="background:'+(LANG_COLORS[l]||'#9aa0ae')+'"></span>'+esc(l)+
+    '<span class="n">'+c+' · '+Math.round(c/total*100)+'%</span></button></li>').join('');
+  $$('#langList button').forEach(b=>b.addEventListener('click',()=>{
+    $('#langFilter').value=b.dataset.lang;showView('repos');renderRepos();
+    toast(b.dataset.lang?'Filtered to '+b.dataset.lang:'Showing all languages');}));
+}
+function renderBreakdown(){
+  const t=totals(state.repos),forks=state.repos.length-t.original;
+  const per=t.original?(t.stars/t.original).toFixed(1):'0';
+  $('#breakdown').innerHTML=
+   '<div class="break-row"><div>Original projects<small>Non-fork repositories</small></div><strong>'+fmt(t.original)+'</strong></div>'+
+   '<div class="break-row"><div>Forked projects<small>Public forks</small></div><strong>'+fmt(forks)+'</strong></div>'+
+   '<div class="break-row"><div>Stars per project<small>Average on original repos</small></div><strong>'+per+'</strong></div>'+
+   '<div class="break-row"><div>Open issues &amp; PRs<small>Across original repos</small></div><strong>'+fmt(t.issues)+'</strong></div>';
+}
+function repoCard(r){
+  return '<button type="button" class="repo-card" data-repo="'+esc(r.full_name)+'"><strong>'+esc(r.name)+'</strong>'+
+   '<p>'+esc(r.description||'No description')+'</p><span class="repo-meta">'+
+   (r.language?'<span><span class="dot" style="display:inline-block;background:'+(LANG_COLORS[r.language]||'#9aa0ae')+'"></span> '+esc(r.language)+'</span>':'')+
+   '<span>★ '+fmt(r.stargazers_count)+'</span><span>⑂ '+fmt(r.forks_count)+'</span>'+
+   '<span>'+new Date(r.pushed_at||r.updated_at).toLocaleDateString('en-CA')+'</span></span></button>';}
+function renderTop(){
+  const top=[...originals()].sort((a,b)=>b.stargazers_count-a.stargazers_count).slice(0,6);
+  $('#topRepos').innerHTML=top.length?top.map(repoCard).join(''):'<p class="muted">No original repositories loaded.</p>';
+  bindRepoCards($('#topRepos'));}
+function renderTopicsHealth(){
+  const topics={};originals().forEach(r=>(r.topics||[]).forEach(t=>topics[t]=(topics[t]||0)+1));
+  const top=Object.entries(topics).sort((a,b)=>b[1]-a[1]).slice(0,24);
+  $('#topicCloud').innerHTML=top.length?top.map(([t,c])=>'<button type="button" class="chip" data-topic="'+esc(t)+'">'+esc(t)+' · '+c+'</button>').join('')
+    :'<span class="muted">No topics on original repositories.</span>';
+  $$('#topicCloud .chip').forEach(b=>b.addEventListener('click',()=>{
+    $('#topicFilter').value=b.dataset.topic;showView('repos');renderRepos();}));
+  const o=originals(),n=o.length||1;
+  const pct=f=>Math.round(o.filter(f).length/n*100);
+  const rows=[['Has description',pct(r=>r.description)],['Has license',pct(r=>r.license)],
+    ['Has homepage',pct(r=>r.homepage)],['Has topics',pct(r=>r.topics&&r.topics.length)],
+    ['Not archived',pct(r=>!r.archived)]];
+  $('#health').innerHTML=rows.map(([l,v])=>'<div class="bar-row"><span>'+l+'</span>'+
+    '<span class="bar"><i style="width:'+v+'%"></i></span><strong>'+v+'%</strong></div>').join('')+
+    '<p class="muted small">Open issues &amp; PRs across originals: '+fmt(totals(state.repos).issues)+'</p>';
+}
+/* ---------- repos ---------- */
+function savedRepos(){return store.get('ghx-saved',[]);}
+function renderRepoFilters(){
+  const langs=[...new Set(state.repos.map(r=>r.language).filter(Boolean))].sort();
+  const cur=$('#langFilter').value;
+  $('#langFilter').innerHTML='<option value="">All languages</option>'+langs.map(l=>'<option>'+esc(l)+'</option>').join('');
+  $('#langFilter').value=langs.includes(cur)?cur:'';
+  const topics=[...new Set(state.repos.flatMap(r=>r.topics||[]))].sort();
+  const curT=$('#topicFilter').value;
+  $('#topicFilter').innerHTML='<option value="">All topics</option>'+topics.map(t=>'<option>'+esc(t)+'</option>').join('');
+  $('#topicFilter').value=topics.includes(curT)?curT:'';
+}
+function filteredRepos(){
+  const q=$('#repoSearch').value.trim().toLowerCase(),type=$('#typeFilter').value,
+    lang=$('#langFilter').value,topic=$('#topicFilter').value,status=$('#statusFilter').value,
+    lic=$('#licenseFilter').value,home=$('#homeFilter').value,saved=$('#savedOnly').checked,
+    savedSet=new Set(savedRepos());
+  let list=state.repos.filter(r=>{
+    if(type==='original'&&r.fork)return false;
+    if(type==='forks'&&!r.fork)return false;
+    if(lang&&r.language!==lang)return false;
+    if(topic&&!(r.topics||[]).includes(topic))return false;
+    if(status==='archived'&&!r.archived)return false;
+    if(status==='active'&&r.archived)return false;
+    if(lic==='has'&&!r.license)return false;
+    if(lic==='none'&&r.license)return false;
+    if(home==='has'&&!r.homepage)return false;
+    if(home==='none'&&r.homepage)return false;
+    if(saved&&!savedSet.has(r.full_name))return false;
+    if(q&&!(r.name+' '+(r.description||'')+' '+(r.topics||[]).join(' ')).toLowerCase().includes(q))return false;
+    return true;});
+  const sort=$('#sortSelect').value;
+  const by={updated:(a,b)=>new Date(b.updated_at)-new Date(a.updated_at),
+    pushed:(a,b)=>new Date(b.pushed_at)-new Date(a.pushed_at),
+    stars:(a,b)=>b.stargazers_count-a.stargazers_count,
+    forks:(a,b)=>b.forks_count-a.forks_count,
+    watchers:(a,b)=>(b.watchers_count||0)-(a.watchers_count||0),
+    issues:(a,b)=>b.open_issues_count-a.open_issues_count,
+    size:(a,b)=>(b.size||0)-(a.size||0),
+    created:(a,b)=>new Date(b.created_at)-new Date(a.created_at),
+    name:(a,b)=>a.name.localeCompare(b.name)};
+  return list.sort(by[sort]||by.updated);
+}
+function repoRow(r){
+  const saved=savedRepos().includes(r.full_name);
+  return '<article class="repo-row"><div class="body">'+
+   '<button type="button" class="title" data-repo="'+esc(r.full_name)+'">'+esc(r.name)+'</button> '+
+   (r.fork?'<span class="tag">Fork</span> ':'')+(r.archived?'<span class="tag">Archived</span>':'')+
+   '<p>'+esc(r.description||'No description')+'</p><div class="repo-meta">'+
+   (r.language?'<span>'+esc(r.language)+'</span>':'')+'<span>★ '+fmt(r.stargazers_count)+'</span>'+
+   '<span>⑂ '+fmt(r.forks_count)+'</span><span>Issues &amp; PRs '+fmt(r.open_issues_count)+'</span>'+
+   '<span>Updated '+new Date(r.updated_at).toLocaleDateString('en-CA')+'</span>'+
+   (r.topics||[]).slice(0,4).map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+
+   '</div></div><button type="button" class="save-btn" data-save="'+esc(r.full_name)+'" aria-pressed="'+saved+'">'+(saved?'Saved':'Save')+'</button></article>';
+}
+function bindRepoCards(root){
+  root.querySelectorAll('[data-repo]').forEach(b=>b.addEventListener('click',()=>openRepo(b.dataset.repo)));
+  root.querySelectorAll('[data-save]').forEach(b=>b.addEventListener('click',()=>{
+    let s=savedRepos();const name=b.dataset.save;
+    if(s.includes(name)){s=s.filter(x=>x!==name);toast('Removed from saved');}
+    else{s.push(name);toast('Saved in this browser');}
+    store.set('ghx-saved',s);renderRepos();}));}
+function renderRepos(){
+  const list=filteredRepos(),shown=list.slice(0,state.repoShown);
+  $('#repoCount').textContent='Showing '+fmt(shown.length)+' of '+fmt(list.length)+' filtered · '+
+    fmt(state.repos.length)+' loaded'+(state.partial?' (partial — profile has more than 1,000 public repos)':'');
+  $('#repoList').innerHTML=shown.length?shown.map(repoRow).join(''):'<p class="muted">No repositories match these filters.</p>';
+  bindRepoCards($('#repoList'));
+  $('#repoMore').hidden=list.length<=state.repoShown;
+}
+async function openRepo(full){
+  const r=state.repos.find(x=>x.full_name===full)||(state.starred||[]).find(x=>x.full_name===full);
+  const dlg=$('#repoDialog');$('#repoDialogTitle').textContent=full;
+  $('#repoDialogBody').innerHTML='<p class="muted">Loading repository details…</p>';
+  if(!dlg.open)dlg.showModal();
+  let detail=r,contributors=[],commits=[],releases=[];
+  if(FIXTURE){if(!detail)detail={name:full.split('/')[1]||full,full_name:full,description:'Sample repository opened inside the app.',
+      stargazers_count:42,forks_count:3,watchers_count:40,open_issues_count:1,size:256,language:'JavaScript',
+      license:{spdx_id:'MIT'},created_at:new Date().toISOString(),default_branch:'main',topics:['sample'],
+      homepage:'',clone_url:'https://github.com/'+full+'.git'};
+    contributors=[{login:'contributor1',contributions:42,avatar_url:''}];
+    commits=[{sha:'abcdef1',commit:{message:'Sample commit',author:{date:new Date().toISOString()}}}];
+    releases=[{tag_name:'v1.0.0',name:'Sample release',published_at:new Date().toISOString(),html_url:r?r.html_url:'#'}];}
+  else{try{
+    [detail,contributors,commits,releases]=await Promise.all([
+      api('/repos/'+full),
+      api('/repos/'+full+'/contributors?per_page=8').catch(()=>[]),
+      api('/repos/'+full+'/commits?per_page=5').catch(()=>[]),
+      api('/repos/'+full+'/releases?per_page=5').catch(()=>[])]);
+  }catch(e){$('#repoDialogBody').innerHTML='<p class="muted">'+esc(e.message)+'</p>';return;}}
+  const d=detail||r;if(!d){$('#repoDialogBody').innerHTML='<p class="muted">Repository not loaded.</p>';return;}
+  $('#repoDialogBody').innerHTML='<p>'+esc(d.description||'No description')+'</p>'+
+   '<div class="kv">'+
+   '<div><span>Stars</span><strong>'+fmt(d.stargazers_count)+'</strong></div>'+
+   '<div><span>Forks</span><strong>'+fmt(d.forks_count)+'</strong></div>'+
+   '<div><span>Watchers</span><strong>'+fmt(d.watchers_count)+'</strong></div>'+
+   '<div><span>Open issues &amp; PRs</span><strong>'+fmt(d.open_issues_count)+'</strong></div>'+
+   '<div><span>Size</span><strong>'+fmt(d.size)+' KB</strong></div>'+
+   '<div><span>Language</span><strong>'+esc(d.language||'—')+'</strong></div>'+
+   '<div><span>License</span><strong>'+esc(d.license?(d.license.spdx_id||d.license.name):'None')+'</strong></div>'+
+   '<div><span>Created</span><strong>'+new Date(d.created_at).toLocaleDateString('en-CA')+'</strong></div>'+
+   '<div><span>Default branch</span><strong>'+esc(d.default_branch||'main')+'</strong></div>'+
+   '<div><span>Topics</span><strong>'+esc((d.topics||[]).join(', ')||'—')+'</strong></div></div>'+
+   '<div class="row gap wrap"><button class="btn primary" type="button" id="readmeBtn">Read README</button>'+
+   (d.homepage?'<button class="btn" type="button" id="copyHome">Copy homepage URL</button>':'')+
+   '<button class="btn" type="button" id="copyClone">Copy clone URL</button>'+
+   '<button class="btn" type="button" id="repoLangBtn">Language breakdown</button></div>'+
+   '<div id="readmeBox"></div><div id="repoLang" class="bars" style="margin-top:14px"></div>'+
+   '<h4>Top contributors</h4><div class="mini-list">'+
+   (contributors.length?contributors.map(c=>'<div class="mini"><img src="'+esc(avatarSrc(c.avatar_url,c.login))+'" alt="" width="34" height="34"><div class="body"><strong>'+esc(c.login)+'</strong><span>'+fmt(c.contributions)+' contributions</span></div></div>').join(''):'<p class="muted">No contributor data.</p>')+'</div>'+
+   '<h4>Recent commits</h4><ul class="list">'+
+   (commits.length?commits.map(c=>'<li><strong>'+esc((c.sha||'').slice(0,7))+'</strong> '+esc((c.commit.message||'').split('\n')[0])+' <span class="muted">· '+new Date(c.commit.author.date).toLocaleDateString('en-CA')+'</span></li>').join(''):'<li class="muted">No commits loaded.</li>')+'</ul>'+
+   '<h4>Releases</h4><ul class="list">'+
+   (releases.length?releases.map((x,i)=>'<li><button class="btn ghost" type="button" data-release="'+i+'">'+esc(x.tag_name)+'</button> '+esc(x.name||'')+' <span class="muted">· '+new Date(x.published_at).toLocaleDateString('en-CA')+'</span></li>').join(''):'<li class="muted">No releases.</li>')+'</ul>';
+  $('#repoDialogBody').querySelectorAll('[data-release]').forEach(b=>b.addEventListener('click',()=>openRelease(releases[Number(b.dataset.release)])));
+  $('#copyClone').addEventListener('click',()=>copyText(d.clone_url,'Clone URL copied'));
+  const homeBtn=$('#copyHome');if(homeBtn)homeBtn.addEventListener('click',()=>copyText(d.homepage,'Homepage URL copied'));
+  $('#readmeBtn').addEventListener('click',async()=>{
+    const box=$('#readmeBox');box.innerHTML='<p class="muted">Loading README…</p>';
+    try{let text;
+      if(FIXTURE)text='# '+d.name+'\n\nSample README loaded inside the app.';
+      else{const rm=await api('/repos/'+full+'/readme');
+        text=decodeURIComponent(escape(atob((rm.content||'').replace(/\n/g,''))));}
+      box.innerHTML='<h4>README</h4><pre class="code">'+esc(text)+'</pre>';
+    }catch(e){box.innerHTML='<p class="muted">No README available for this repository.</p>';}});
+  $('#repoLangBtn').addEventListener('click',async()=>{
+    const box=$('#repoLang');box.innerHTML='<p class="muted">Loading languages…</p>';
+    try{const langs=FIXTURE?{JavaScript:8200,CSS:4100,HTML:1600}:await api('/repos/'+full+'/languages');
+      const total=Object.values(langs).reduce((a,b)=>a+b,0)||1;
+      box.innerHTML=Object.entries(langs).sort((a,b)=>b[1]-a[1]).map(([l,v])=>
+        '<div class="bar-row"><span>'+esc(l)+'</span><span class="bar"><i style="width:'+Math.round(v/total*100)+'%"></i></span><strong>'+Math.round(v/total*100)+'%</strong></div>').join('')
+        ||'<p class="muted">No language data.</p>';
+    }catch(e){box.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}});
+}
+/* ---------- people / starred / discover ---------- */
+async function loadPeople(tab){
+  state.peopleTab=tab;state.peopleShown=30;
+  $$('[data-people-tab]').forEach(b=>b.classList.toggle('active',b.dataset.peopleTab===tab));
+  $('#peopleTitle').textContent={followers:'Followers',following:'Following',orgs:'Organizations',gists:'Public gists'}[tab];
+  const box=$('#peopleList');box.innerHTML='<p class="muted">Loading…</p>';
+  try{
+    if(FIXTURE){const f=fixtureData(state.user);
+      state.people.followers=f.followers;state.people.following=f.following;
+      state.orgs=f.orgs;state.gists=f.gists;}
+    else if(tab==='followers'&&!state.people.followers)state.people.followers=await apiPages('/users/'+state.user+'/followers',1);
+    else if(tab==='following'&&!state.people.following)state.people.following=await apiPages('/users/'+state.user+'/following',1);
+    else if(tab==='orgs'&&!state.orgs)state.orgs=await api('/users/'+state.user+'/orgs?per_page=100');
+    else if(tab==='gists'&&!state.gists)state.gists=await apiPages('/users/'+state.user+'/gists',1);
+  }catch(e){box.innerHTML='<p class="muted">'+esc(e.message)+'</p>';return;}
+  if(tab==='orgs')$('#tabOrgs').textContent=fmt((state.orgs||[]).length);
+  renderPeople();renderRail();
+}
+function peopleItems(){
+  const tab=state.peopleTab,q=$('#peopleSearch').value.trim().toLowerCase();
+  let items=tab==='orgs'?(state.orgs||[]):tab==='gists'?(state.gists||[]):(state.people[tab]||[]);
+  if(q)items=items.filter(x=>JSON.stringify(x).toLowerCase().includes(q));
+  return items;}
+function renderPeople(){
+  const tab=state.peopleTab,items=peopleItems(),shown=items.slice(0,state.peopleShown);
+  const box=$('#peopleList');
+  if(!shown.length){box.innerHTML='<p class="muted">Nothing to show here.</p>';$('#peopleMore').hidden=true;return;}
+  if(tab==='gists'){box.innerHTML=shown.map(g=>'<article class="person"><div class="body"><strong>'+
+    esc(g.description||'Untitled gist')+'</strong><span>'+esc(Object.keys(g.files||{}).join(', '))+
+    ' · '+new Date(g.updated_at).toLocaleDateString('en-CA')+'</span></div>'+
+    '<button class="btn" type="button" data-gist="'+esc(g.id)+'">Open</button></article>').join('');
+    box.querySelectorAll('[data-gist]').forEach(b=>b.addEventListener('click',()=>openGist(b.dataset.gist)));}
+  else{box.innerHTML=shown.map(u=>'<article class="person"><img src="'+esc(avatarSrc(u.avatar_url,u.login))+'" alt="" width="46" height="46">'+
+    '<div class="body"><strong>'+esc(u.login)+'</strong><span>'+esc(u.description||u.type||'GitHub user')+'</span></div>'+
+    (tab==='orgs'
+      ?'<button class="btn" type="button" data-explore="'+esc(u.login)+'">Explore</button>'
+      :'<button class="btn" type="button" data-explore="'+esc(u.login)+'">Explore</button>')+'</article>').join('');
+    box.querySelectorAll('[data-explore]').forEach(b=>b.addEventListener('click',()=>loadProfile(b.dataset.explore)));}
+  $('#peopleMore').hidden=items.length<=state.peopleShown;
+}
+function renderRail(){
+  const f=state.people.followers||[];
+  $('#railFollowers').innerHTML=f.length?f.slice(0,5).map(u=>'<div class="mini"><img src="'+esc(avatarSrc(u.avatar_url,u.login))+'" alt="" width="36" height="36"><div class="body"><strong>'+esc(u.login)+'</strong><span>GitHub user</span></div><button class="btn ghost" type="button" data-explore="'+esc(u.login)+'">Explore</button></div>').join('')
+    :'<p class="muted small">No followers loaded.</p>';
+  $('#railFollowers').querySelectorAll('[data-explore]').forEach(b=>b.addEventListener('click',()=>loadProfile(b.dataset.explore)));
+  const o=state.orgs||[];
+  $('#railOrgs').innerHTML=o.length?o.slice(0,5).map(x=>'<div class="mini"><img src="'+esc(avatarSrc(x.avatar_url,x.login))+'" alt="" width="36" height="36"><div class="body"><strong>'+esc(x.login)+'</strong><span>'+esc(x.description||'Organization')+'</span></div><button class="btn ghost" type="button" data-explore="'+esc(x.login)+'">Explore</button></div>').join('')
+    :'<p class="muted small">No public organizations.</p>';
+  $('#railOrgs').querySelectorAll('[data-explore]').forEach(b=>b.addEventListener('click',()=>loadProfile(b.dataset.explore)));
+}
+async function loadStarred(){
+  if(state.starred){renderStarred();return;}
+  $('#starredList').innerHTML='<p class="muted">Loading starred repositories…</p>';
+  try{state.starred=FIXTURE?fixtureData(state.user).starred:await apiPages('/users/'+state.user+'/starred',1);}
+  catch(e){$('#starredList').innerHTML='<p class="muted">'+esc(e.message)+'</p>';return;}
+  $('#tabStarred').textContent=state.starred.length>=100?'100+':fmt(state.starred.length);
+  renderStarred();}
+function renderStarred(){
+  const q=$('#starredSearch').value.trim().toLowerCase();
+  const list=(state.starred||[]).filter(r=>!q||(r.full_name+' '+(r.description||'')).toLowerCase().includes(q));
+  const shown=list.slice(0,state.starredShown);
+  $('#starredList').innerHTML=shown.length?shown.map(repoRow).join(''):'<p class="muted">No starred repositories match.</p>';
+  bindRepoCards($('#starredList'));
+  $('#starredMore').hidden=list.length<=state.starredShown;}
+async function loadReleases(){
+  const box=$('#releaseList');box.innerHTML='<p class="muted">Loading releases…</p>';
+  try{
+    let rels=[];
+    if(FIXTURE){rels=[{tag_name:'v2.0.0',name:'Sample release',repo:'project-1',published_at:new Date().toISOString(),html_url:'#'}];}
+    else{const top=[...originals()].sort((a,b)=>b.stargazers_count-a.stargazers_count).slice(0,8);
+      const all=await Promise.all(top.map(r=>api('/repos/'+r.full_name+'/releases?per_page=3')
+        .then(list=>list.map(x=>({...x,repo:r.name}))).catch(()=>[])));
+      rels=all.flat().sort((a,b)=>new Date(b.published_at)-new Date(a.published_at)).slice(0,15);}
+    state.releases=rels;
+    box.innerHTML=rels.length?rels.map((x,i)=>'<div class="item"><strong>'+esc(x.repo)+'</strong> '+
+      '<button class="btn ghost" type="button" data-release="'+i+'">'+esc(x.tag_name)+'</button> '+esc(x.name||'')+
+      ' <span class="muted">· '+new Date(x.published_at).toLocaleDateString('en-CA')+'</span></div>').join('')
+      :'<p class="muted">No releases found on top repositories.</p>';
+    box.querySelectorAll('[data-release]').forEach(b=>b.addEventListener('click',()=>openRelease(state.releases[Number(b.dataset.release)])));
+  }catch(e){box.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}}
+/* ---------- activity / bytes / search ---------- */
+async function loadActivity(){
+  const box=$('#activityList');box.innerHTML='<li class="muted">Loading activity…</li>';
+  try{state.activity=FIXTURE
+      ?[{type:'PushEvent',repo:{name:state.user+'/project-1'},created_at:new Date().toISOString()},
+        {type:'WatchEvent',repo:{name:'example/project'},created_at:new Date(Date.now()-864e5).toISOString()}]
+      :await apiPages('/users/'+state.user+'/events/public',2);}
+  catch(e){box.innerHTML='<li class="muted">'+esc(e.message)+'</li>';return;}
+  state.activityShown=20;renderActivity();}
+function renderActivity(){
+  const f=$('#activityFilter').value;
+  const list=state.activity.filter(e=>!f||e.type===f),shown=list.slice(0,state.activityShown);
+  $('#activityList').innerHTML=shown.length?shown.map(e=>'<li><strong>'+esc(e.type.replace('Event',''))+'</strong> '+
+    esc(e.repo?e.repo.name:'')+' <span class="muted">· '+new Date(e.created_at).toLocaleString('en-CA')+'</span></li>').join('')
+    :'<li class="muted">No activity of this type in the loaded events.</li>';
+  $('#activityMore').hidden=list.length<=state.activityShown;}
+async function loadLangBytes(){
+  const box=$('#langBytes');box.innerHTML='<p class="muted">Loading language bytes…</p>';
+  try{let totalsMap={};
+    if(FIXTURE)totalsMap={Python:52000,CSS:21000,JavaScript:18000,HTML:9000};
+    else{const top=[...originals()].sort((a,b)=>b.stargazers_count-a.stargazers_count).slice(0,10);
+      const all=await Promise.all(top.map(r=>api('/repos/'+r.full_name+'/languages').catch(()=>({}))));
+      all.forEach(m=>Object.entries(m).forEach(([l,v])=>totalsMap[l]=(totalsMap[l]||0)+v));}
+    const total=Object.values(totalsMap).reduce((a,b)=>a+b,0)||1;
+    box.innerHTML=Object.entries(totalsMap).sort((a,b)=>b[1]-a[1]).slice(0,12).map(([l,v])=>
+      '<div class="bar-row"><span>'+esc(l)+'</span><span class="bar"><i style="width:'+Math.round(v/total*100)+'%"></i></span><strong>'+Math.round(v/total*100)+'%</strong></div>').join('')
+      ||'<p class="muted">No language data.</p>';
+  }catch(e){box.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}}
+async function globalSearch(ev){
+  ev.preventDefault();const q=$('#globalQuery').value.trim(),type=$('#globalType').value;
+  const box=$('#globalResults');if(!q){toast('Type something to search');return;}
+  box.innerHTML='<p class="muted">Searching GitHub…</p>';
+  try{let items;
+    if(FIXTURE)items=type==='users'?[{login:'example-user',avatar_url:'',html_url:'#'}]
+      :[{full_name:'example/'+q.replace(/\s+/g,'-'),description:'Sample result',stargazers_count:42,html_url:'#'}];
+    else{const data=await api('/search/'+type+'?q='+encodeURIComponent(q)+'&per_page=12');items=data.items||[];}
+    box.innerHTML=items.length?items.map(x=>type==='users'
+      ?'<div class="item"><strong>'+esc(x.login)+'</strong> <button class="btn ghost" type="button" data-explore="'+esc(x.login)+'">Explore</button></div>'
+      :'<div class="item"><button class="btn ghost" type="button" data-open-repo="'+esc(x.full_name)+'"><strong>'+esc(x.full_name)+'</strong></button> '+
+       esc(x.description||'')+' <span class="muted">★ '+fmt(x.stargazers_count)+'</span></div>').join('')
+      :'<p class="muted">No results.</p>';
+    box.querySelectorAll('[data-explore]').forEach(b=>b.addEventListener('click',()=>loadProfile(b.dataset.explore)));
+    box.querySelectorAll('[data-open-repo]').forEach(b=>b.addEventListener('click',()=>openRepo(b.dataset.openRepo)));
+  }catch(e){box.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}}
+async function loadTrending(){
+  const days=Number($('#trendDays').value),box=$('#trendResults');
+  box.innerHTML='<p class="muted">Loading trending search…</p>';
+  try{let items;
+    if(FIXTURE)items=[{full_name:'example/trending-one',description:'Sample trending repository',stargazers_count:900,html_url:'#'},
+      {full_name:'example/trending-two',description:'Another sample',stargazers_count:640,html_url:'#'}];
+    else{const since=new Date(Date.now()-days*864e5).toISOString().slice(0,10);
+      const data=await api('/search/repositories?q='+encodeURIComponent('created:>'+since)+'&sort=stars&order=desc&per_page=10');
+      items=data.items||[];}
+    const html=items.length?items.map((x,i)=>'<div class="item"><strong>'+(i+1)+'.</strong> '+
+      '<button class="btn ghost" type="button" data-open-repo="'+esc(x.full_name)+'">'+esc(x.full_name)+'</button> '+
+      esc(x.description||'')+' <span class="muted">★ '+fmt(x.stargazers_count)+'</span></div>').join('')
+      :'<p class="muted">No trending results.</p>';
+    box.innerHTML=html;
+    box.querySelectorAll('[data-open-repo]').forEach(b=>b.addEventListener('click',()=>openRepo(b.dataset.openRepo)));
+    $('#railTrend').innerHTML=items.slice(0,5).map((x,i)=>'<div class="mini"><div class="body"><strong>'+
+      (i+1)+'. '+esc(x.full_name)+'</strong><span>★ '+fmt(x.stargazers_count)+'</span></div></div>').join('')
+      ||'<p class="muted small">No results.</p>';
+  }catch(e){box.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}}
+/* ---------- exports / share / compare ---------- */
+function csvCell(v){let s=String(v??'');if(/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
+function exportCsv(){
+  const rows=[['name','full_name','description','language','stars','forks','watchers','open_issues_prs','fork','archived','license','homepage','topics','updated','url']];
+  filteredRepos().forEach(r=>rows.push([r.name,r.full_name,r.description||'',r.language||'',r.stargazers_count,
+    r.forks_count,r.watchers_count||0,r.open_issues_count,r.fork,r.archived,
+    r.license?(r.license.spdx_id||''):'' ,r.homepage||'',(r.topics||[]).join(' '),r.updated_at,r.html_url]));
+  download(state.user+'-repositories.csv',rows.map(r=>r.map(csvCell).join(',')).join('\n'),'text/csv');
+  toast('CSV exported');}
+function exportJson(){
+  download(state.user+'-repositories.json',JSON.stringify(filteredRepos(),null,2),'application/json');
+  toast('JSON exported');}
+function summaryText(){const p=state.profile,t=totals(state.repos);
+  return (p.name||p.login)+' (@'+p.login+') — '+fmt(p.public_repos)+' public repos, '+
+   fmt(t.original)+' original, '+fmt(t.stars)+' stars, '+fmt(t.forks)+' forks, '+
+   fmt(p.followers)+' followers. Top language: '+((langCounts()[0]||['—'])[0])+
+   '. https://github.com/'+p.login;}
+function sharePng(){
+  const p=state.profile,t=totals(state.repos),c=document.createElement('canvas');
+  c.width=1200;c.height=630;const x=c.getContext('2d');
+  const g=x.createLinearGradient(0,0,1200,630);g.addColorStop(0,'#33365c');g.addColorStop(.6,'#565da8');g.addColorStop(1,'#7c86c9');
+  x.fillStyle=g;x.fillRect(0,0,1200,630);x.fillStyle='#fff';x.textAlign='center';
+  x.font='600 30px system-ui';x.fillText('GitHub Explorer',600,70);
+  x.font='800 64px system-ui';x.fillText(p.name||p.login,600,210);
+  x.font='32px system-ui';x.fillText('@'+p.login+(p.location?' · '+p.location:''),600,262);
+  const stats=[[fmt(p.followers),'Followers'],[fmt(p.following),'Following'],[fmt(t.stars),'Stars'],[fmt(p.public_repos),'Repos']];
+  stats.forEach(([v,l],i)=>{const cx=210+i*260;
+    x.fillStyle='rgba(255,255,255,.14)';x.beginPath();x.roundRect(cx-105,340,210,130,22);x.fill();
+    x.fillStyle='#fff';x.font='800 46px system-ui';x.fillText(v,cx,402);
+    x.font='26px system-ui';x.fillText(l,cx,442);});
+  x.font='28px system-ui';x.fillText('github.com/'+p.login,600,560);
+  const a=document.createElement('a');a.download=p.login+'-share-card.png';a.href=c.toDataURL('image/png');a.click();
+  toast('Share card PNG downloaded');}
+async function compare(ev){
+  ev.preventDefault();const other=$('#compareUser').value.trim();
+  const box=$('#compareBody');if(!other){toast('Enter a username to compare');return;}
+  box.innerHTML='<p class="muted">Loading comparison…</p>';
+  try{let p2,repos2;
+    if(FIXTURE){const f=fixtureData(other);p2=f.profile;repos2=f.repos.slice(0,20);}
+    else{p2=await api('/users/'+encodeURIComponent(other));
+      repos2=await apiPages('/users/'+encodeURIComponent(other)+'/repos?type=owner&sort=updated',10);}
+    const a={p:state.profile,t:totals(state.repos)},b={p:p2,t:totals(repos2)};
+    const langOf=repos=>{const m={};repos.filter(r=>!r.fork).forEach(r=>{const l=r.language||'Other';m[l]=(m[l]||0)+1;});
+      return (Object.entries(m).sort((x,y)=>y[1]-x[1])[0]||['—'])[0];};
+    const rows=[['Public repos',a.p.public_repos,b.p.public_repos],['Original repos',a.t.original,b.t.original],
+      ['Total stars',a.t.stars,b.t.stars],['Total forks',a.t.forks,b.t.forks],
+      ['Followers',a.p.followers,b.p.followers],['Following',a.p.following,b.p.following],
+      ['Open issues & PRs',a.t.issues,b.t.issues]];
+    box.innerHTML='<div class="kv"><div><span>Profile</span><strong>'+esc(a.p.login)+'</strong></div>'+
+     '<div><span>Compared with</span><strong>'+esc(b.p.login)+'</strong></div>'+
+     '<div><span>Top language</span><strong>'+esc(langOf(state.repos))+' vs '+esc(langOf(repos2))+'</strong></div></div>'+
+     '<div class="compare-bars">'+rows.map(([l,v1,v2])=>{const max=Math.max(v1,v2,1);
+       return '<div><div class="row" style="justify-content:space-between"><span>'+l+'</span><span>'+fmt(v1)+' vs '+fmt(v2)+'</span></div>'+
+       '<div class="bar"><i style="width:'+Math.round(v1/max*100)+'%"></i></div>'+
+       '<div class="bar" style="margin-top:4px;opacity:.55"><i style="width:'+Math.round(v2/max*100)+'%"></i></div></div>';}).join('')+'</div>';
+  }catch(e){box.innerHTML='<p class="muted">'+esc(e.message)+'</p>';}}
+/* ---------- saved views / recent ---------- */
 function renderRecent(){
-  const box=$('recent-profiles'); box.hidden=!recent.length;
-  box.replaceChildren(...recent.slice(0,5).map(login=>{const b=action(login,()=>search(login),'Open '+login);b.className='small-button';return b;}));
-}
-function rememberRecent(login){
-  recent=[login,...recent.filter(x=>x.toLowerCase()!==login.toLowerCase())].slice(0,5);
-  try{localStorage.setItem('github-explorer-recent',JSON.stringify(recent));}catch{}
-  renderRecent();
-}
-renderRecent();
-function renderExtras(repos){
-  const top=topRepositories(repos);
-  $('top-repos').replaceChildren(...(top.length?top.map((repo,i)=>{
-    const row=element('div','event-row');const symbol=element('span','event-icon',String(i+1));symbol.dataset.tone=['amber','mint','violet','blue','rose'][i%5];
-    const left=element('div');const name=action(repo.name,()=>openRepo(repo),'Explore '+repo.name);name.className='repo-name';
-    left.append(name,element('small','',(repo.language||'Unclassified')+' · pushed '+dateOnly(repo.pushed_at)));
-    row.append(symbol,left,element('span','','☆ '+number(repo.stargazers_count)+' · ⑂ '+number(repo.forks_count)));return row;
-  }):[element('p','desc','No original repositories loaded.')]));
-  const topics=topicCounts(repos.filter(r=>!r.fork),16);
-  $('topics').replaceChildren(...(topics.length?topics.map(([topic,count])=>{
-    const b=action(topic+' · '+count,()=>{resetFilters();$('topic-filter').value=topic;renderRepos();$('repository-section').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});},'Filter by topic '+topic);
-    return b;
-  }):[element('p','desc','No topics on loaded original repositories.')]));
-  const h=repoInsights(repos);
-  const rows=[['✓','Descriptions',h.withDescription+' of '+h.total+' originals',h.descriptionPercent+'%','mint'],
-    ['⚖','Licenses',h.withLicense+' of '+h.total+' originals',h.licensePercent+'%','blue'],
-    ['⌂','Homepages',h.withHomepage+' of '+h.total+' originals',h.homepagePercent+'%','violet'],
-    ['#','Topics',h.withTopics+' of '+h.total+' originals',h.topicsPercent+'%','amber'],
-    ['!','Open issues & PRs','Across loaded originals',number(h.openIssues),'rose']];
-  $('health').replaceChildren(...rows.map(([icon,label,detail,value,tone])=>{
-    const row=element('div','activity-item');row.dataset.tone=tone;const symbol=element('span','icon',icon);symbol.setAttribute('aria-hidden','true');
-    const info=element('span');info.append(element('strong','',label),element('small','',detail));row.append(symbol,info,element('b','',value));return row;
-  }));
-  const allTopics=topicCounts(repos,100).map(([t])=>t).sort();
-  $('topic-filter').replaceChildren(new Option('All topics','all'),...allTopics.map(t=>new Option(t,t)));
-}
-function renderProfile() {
-  const { profile, repos, partial } = state.data;
-  const stats = summarize(repos);
-  const avatar = $('avatar');
-  avatar.src = safeGithubUrl(profile.avatar_url, true) || './favicon.svg';
-  avatar.alt = profile.login + ' profile picture';
-  avatar.onerror = () => { avatar.onerror = null; avatar.src = './favicon.svg'; };
-  setText('name', profile.name || profile.login);
-  setText('handle', '@' + profile.login);
-  setText('bio', profile.bio || '');
-  $('bio').hidden = !profile.bio;
-  const joined = new Date(profile.created_at);
-  setText('joined', Number.isNaN(joined.getTime()) ? '' :
-    'Joined ' + joined.toLocaleDateString('en-CA', { month: 'long', year: 'numeric', timeZone: 'UTC' }));
-  $('profile-link').href = safeGithubUrl(profile.html_url) || 'https://github.com/' + profile.login;
-  setText('side-repos', number(profile.public_repos));
-  setText('following', number(profile.following));
-  setText('own', number(stats.original));
-  $('profile').hidden = $('section-nav').hidden = $('side-detail').hidden = $('profile-tools').hidden = false;
-  setText('banner-name', profile.name || profile.login);
-  setText('banner-text', '@'+profile.login+' · '+(profile.location||'GitHub developer')+' · '+number(profile.public_repos)+' public repositories');
-  const languages=[...new Set(repos.map(r=>r.language||'Unclassified'))].sort();
-  $('language-filter').replaceChildren(new Option('All languages','all'),...languages.map(l=>new Option(l,l)));
-  renderPulse(repos);
-  renderExtras(repos);
-  renderProfileChrome();
-  setText('subtitle', 'Public profile insights · ' + profile.login);
-  $('metrics').replaceChildren(
-    metric('Public repos', profile.public_repos, 'All public repositories', '▤', 'blue'),
-    metric('Followers', profile.followers, 'Public profile', '♙', 'mint'),
-    metric('Total stars', stats.stars, partial ? 'Loaded original repos' : 'Original repositories', '☆', 'amber'),
-    metric('Total forks', stats.forks, partial ? 'Loaded original repos' : 'Original repositories', '⑂', 'violet')
-  );
-  setText('languages-total', number(stats.original));
-  let offset = 0;
-  const segments = [];
-  const rows = stats.languages.map(([language, count]) => {
-    const start = offset;
-    offset += count / stats.original * 100;
-    const color = languageColor(language);
-    segments.push(color + ' ' + start + '% ' + offset + '%');
-    const row = element(language === 'Other' ? 'div' : 'button', 'legend-row');
-    if (language !== 'Other') {
-      row.type = 'button';
-      row.dataset.language = language;
-      row.setAttribute('aria-pressed', 'false');
-      row.title = 'Filter repositories by ' + language;
-      row.addEventListener('click', () => {
-        const selected = $('language-filter').value === language;
-        resetFilters();
-        if (!selected) $('language-filter').value = language;
-        renderRepos();
-        $('repository-section').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      });
-    }
-    const dot = element('i');
-    dot.style.background = color;
-    const share = Math.round(count / stats.original * 100);
-    row.append(dot, element('span', '', language), element('strong', '', number(count) + ' · ' + share + '%'));
-    return row;
-  });
-  $('donut').style.setProperty('--gradient', segments.length ? 'conic-gradient(' + segments.join(',') + ')' : 'var(--line)');
-  $('legend').replaceChildren(...(rows.length ? rows : [element('p', 'desc', 'No original public repositories.')]));
-  const breakdown = [
-    ['▤', 'Original projects', 'Non-fork repositories', number(stats.original)],
-    ['⑂', 'Forked projects', 'Public forks', number(stats.forked)],
-    ['☆', 'Stars per project', 'Average on original repos', stats.original ? (stats.stars / stats.original).toFixed(1) : '—'],
-  ];
-  $('activity').replaceChildren(...breakdown.map(([icon, label, detail, value], index) => {
-    const row = element('div', 'activity-item'), symbol = element('span', 'icon', icon), info = element('span');
-    row.dataset.tone = ['mint', 'violet', 'amber'][index];
-    symbol.setAttribute('aria-hidden', 'true');
-    info.append(element('strong', '', label), element('small', '', detail));
-    row.append(symbol, info, element('b', '', value));
-    return row;
-  }));
-  setText('scope', partial
-    ? 'Showing ' + number(repos.length) + ' of ' + number(profile.public_repos) + ' public repositories (up to 1,000 loaded). Insights are based on loaded originals.'
-    : 'Statistics include original public repositories only. Fork counts are shown separately.');
-  renderRepos();
-  $('dashboard').hidden = false;
-}
-
-function resetFilters() {
-  $('repo-filter').value = '';
-  $('repo-type').value = 'original';
-  $('repo-sort').value = 'updated';
-  $('language-filter').value = 'all';
-  $('status-filter').value = 'all';
-  $('saved-filter').checked = false;
-  $('topic-filter').value = 'all';
-  $('homepage-filter').value = 'all';
-  $('license-filter').value = 'all';
-  state.limit = PAGE_SIZE;
-}
-
-function renderRepos() {
-  if (!state.data) return;
-  const results = matches();
-  for (const row of $('legend').querySelectorAll('button[data-language]')) {
-    row.setAttribute('aria-pressed', String(row.dataset.language === $('language-filter').value && $('repo-type').value === 'original'));
-  }
-  $('clear-filters').disabled = !$('repo-filter').value && $('repo-type').value === 'original' &&
-    $('repo-sort').value === 'updated' && $('language-filter').value === 'all' &&
-    $('status-filter').value === 'all' && !$('saved-filter').checked &&
-    $('topic-filter').value === 'all' && $('homepage-filter').value === 'all' && $('license-filter').value === 'all';
-  const visible = results.slice(0, state.limit);
-  const cards = visible.map(repo => {
-    const card = element('article','repo');
-    card.style.setProperty('--lang-color', languageColor(repo.language));
-    const top=element('div','repo-top');const heading=element('button','repo-name',repo.name);heading.type='button';heading.setAttribute('aria-label','Explore '+repo.name);heading.addEventListener('click',()=>openRepo(repo));
-    const bookmark=action(favorites.includes(String(repo.id))?'★':'☆',()=>toggleSaved(repo.id),(favorites.includes(String(repo.id))?'Unsave ':'Save ')+repo.name);
-    bookmark.className='save-button'+(favorites.includes(String(repo.id))?' saved':'');top.append(heading,bookmark);
-    const badges=element('div','repo-badges');badges.append(element('span','repo-badge'+(repo.fork?' fork':''),repo.fork?'Fork':'Original'));if(repo.archived)badges.append(element('span','repo-badge archived','Archived'));if(repo.license?.spdx_id&&repo.license.spdx_id!=='NOASSERTION')badges.append(element('span','repo-badge license',repo.license.spdx_id));
-    const info=element('div','repo-info'),lang=element('span','language');lang.append(element('i'),document.createTextNode(repo.language||'Unclassified'));info.append(lang,element('span','','☆ '+number(repo.stargazers_count)),element('span','','⑂ '+number(repo.forks_count)),element('span','',''+number(repo.open_issues_count)+' open'));
-    const description=element('p','',repo.description||'No repository description');if(repo.description)description.title=repo.description;
-    const bottom=element('div','repo-bottom');bottom.append(element('span','','Pushed '+dateOnly(repo.pushed_at)),action('Insights →',()=>openRepo(repo),'Repository insights for '+repo.name),safeLink(repo.html_url,'GitHub ↗'));
-    card.append(top,badges,description,info,bottom);
-    return card;
-  });
-  $('repos').replaceChildren(...(cards.length ? cards : [element('p', 'notice', 'No matching repositories.')]));
-  setText('repo-count', 'Showing ' + number(visible.length) + ' of ' + number(results.length) + ' repositories');
-  $('show-more').hidden = visible.length >= results.length;
-}
-
-async function search(username, { updateUrl = true, refresh = false } = {}) {
-  const value = username.trim();
-  state.controller?.abort(); detailController?.abort(); eventController?.abort(); compareController?.abort(); extrasController?.abort(); globalController?.abort();
-  $('repo-dialog').close(); $('compare-dialog').close();
-  $('events').replaceChildren(); $('load-events').disabled=false;
-  const controller = new AbortController();
-  state.controller = controller;
-  $('error').hidden = true;
-  $('status').hidden = false;
-  $('dashboard').hidden = $('profile').hidden = $('section-nav').hidden = $('side-detail').hidden = $('profile-tools').hidden = true; $('rail').hidden = true; $('side-orgs-panel').hidden = $('highlights-panel').hidden = true; state.extras = null;
-  state.data = null;
-  $('username').value = value;
-  setText('status', 'Loading ' + value + '…');
-  try {
-    if (!validUsername(value)) throw new Error('Enter a valid GitHub username (letters, numbers and single hyphens).');
-    const key = value.toLowerCase(), cached = cache.get(key);
-    const data = !refresh && cached && Date.now() - cached.time < 300000 ? cached.data
-      : await loadProfile(value, { signal: controller.signal });
-    if (controller.signal.aborted) return;
-    cache.set(key, { data, time: Date.now() });
-    if (cache.size > 10) cache.delete(cache.keys().next().value);
-    state.data = data;
-    rememberRecent(data.profile.login);
-    resetFilters();
-    $('username').value = data.profile.login;
-    renderProfile();
-    $('status').hidden = true;
-    loadExtras(data.profile.login); loadTrendingPanel(); loadReleasesPanel();
-    if (updateUrl) {
-      const url = new URL(location.href);
-      url.searchParams.set('user', data.profile.login);
-      history.replaceState(null, '', url);
-    }
-  } catch (error) {
-    if (controller.signal.aborted) return;
-    $('status').hidden = true;
-    setText('error-text', error.message || 'Could not load profile. Please retry.');
-    $('error').hidden = false;
-    $('retry').hidden = error.status === 404 || !validUsername(value);
-  }
-}
-
-$('profile-search').addEventListener('submit', event => { event.preventDefault(); search($('username').value); });
-$('retry').addEventListener('click', () => search($('username').value, { refresh: true }));
-for (const id of ['repo-filter', 'repo-type', 'repo-sort','language-filter','status-filter','saved-filter','topic-filter','homepage-filter','license-filter']) {
-  $(id).addEventListener(id === 'repo-filter' ? 'input' : 'change', () => { state.limit = PAGE_SIZE; renderRepos(); });
-}
-$('clear-filters').addEventListener('click', () => { resetFilters(); renderRepos(); });
-$('show-more').addEventListener('click', () => { state.limit += PAGE_SIZE; renderRepos(); });
-
-function renderPulse(repos){
-  const pulse=repoPulse(repos);setText('pulse-total',number(pulse.reduce((s,x)=>s+x.count,0)));
-  setText('pulse-detail', 'Select a day to see its details');
-  $('pulse').replaceChildren(...pulse.map((day, index) => {
-    const el = element('button', 'pulse-cell');
-    el.type = 'button';
-    el.tabIndex = index === pulse.length - 1 ? 0 : -1;
-    el.dataset.level = String(Math.min(4, day.count));
-    el.title = day.date + ' · ' + day.count + ' repos last pushed';
-    el.setAttribute('aria-label', el.title);
-    const describe = () => setText('pulse-detail', el.title);
-    const select = () => {
-      for (const cell of $('pulse').children) cell.tabIndex = cell === el ? 0 : -1;
-      describe();
-    };
-    el.addEventListener('click', select);
-    el.addEventListener('focus', select);
-    el.addEventListener('keydown', event => {
-      const step = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 })[event.key];
-      if (!step) return;
-      event.preventDefault();
-      $('pulse').children[(index + step + pulse.length) % pulse.length].focus();
-    });
-    el.addEventListener('mouseenter', describe);
-    return el;
-  }));
-}
-function eventStyle(type) {
-  return ({
-    PushEvent: ['↑', 'mint'], PullRequestEvent: ['⑂', 'violet'], IssuesEvent: ['!', 'rose'],
-    IssueCommentEvent: ['…', 'rose'], CreateEvent: ['+', 'mint'], DeleteEvent: ['−', 'rose'],
-    WatchEvent: ['☆', 'amber'], ForkEvent: ['⑂', 'violet'], ReleaseEvent: ['◇', 'blue']
-  })[type] || ['•', 'blue'];
-}
-function eventLabel(type){
-  return ({PushEvent:'Pushed to repository',PullRequestEvent:'Pull request',IssuesEvent:'Issue',IssueCommentEvent:'Issue comment',CreateEvent:'Created',DeleteEvent:'Deleted',WatchEvent:'Starred',ForkEvent:'Forked',ReleaseEvent:'Released',PublicEvent:'Made public'})[type]||'Public event';
-}
-let loadedEvents=[], eventLimit=15;
-function renderEvents(){
-  const kind=$('event-filter').value;
-  const filtered=kind==='all'?loadedEvents:loadedEvents.filter(e=>e.type===kind);
-  const rows=filtered.slice(0,eventLimit).map(e=>{const row=element('div','event-row');const left=element('div');const [glyph,tone]=eventStyle(e.type);const symbol=element('span','event-icon',glyph);symbol.dataset.tone=tone;symbol.setAttribute('aria-hidden','true');left.append(element('strong','',eventLabel(e.type)),element('small','',e.repo?.name||'Repository'));row.append(symbol,left,element('span','',dateOnly(e.created_at)));return row;});
-  $('events').replaceChildren(...(rows.length?rows:[element('p','desc','No public events of this type returned.')]));
-  if(filtered.length>eventLimit)$('events').append(element('p','desc','Showing '+Math.min(eventLimit,filtered.length)+' of '+filtered.length+' events.'));
-  $('events-more').hidden=filtered.length<=eventLimit;
-}
-$('event-filter').addEventListener('change',()=>{eventLimit=15;renderEvents();});
-$('events-more').addEventListener('click',()=>{eventLimit+=15;renderEvents();});
-$('load-events').addEventListener('click',async()=>{
-  if(!state.data)return;eventController?.abort();const c=new AbortController();eventController=c;
-  $('load-events').disabled=true;$('events').replaceChildren(element('p','desc','Loading public events…'));
-  try{loadedEvents=await loadEvents(state.data.profile.login,{signal:c.signal});if(c.signal.aborted)return;
-    eventLimit=15;
-    const types=[...new Set(loadedEvents.map(e=>e.type))].sort();
-    $('event-filter').replaceChildren(new Option('All activity','all'),...types.map(t=>new Option(eventLabel(t),t)));
-    renderEvents();
-  }catch(error){if(!c.signal.aborted)$('events').replaceChildren(element('p','desc',error.message));}finally{if(!c.signal.aborted)$('load-events').disabled=false;}
-});
-async function openRepo(repo){
-  const dialog=$('repo-dialog'),content=$('repo-detail-content');detailController?.abort();const c=new AbortController();detailController=c;
-  setText('repo-title',repo.name);setText('repo-description',repo.description||'No repository description');
-  const stats=element('div','detail-stats');for(const [label,value] of [['Stars',number(repo.stargazers_count)],['Forks',number(repo.forks_count)],['Open issues & PRs',number(repo.open_issues_count)],['Default branch',repo.default_branch||'—'],['Watchers',number(repo.watchers_count)],['Size',repo.size?number(repo.size)+' KB':'—'],['Created',dateOnly(repo.created_at)]]){const m=element('div','');m.append(element('small','',label),element('strong','',value));stats.append(m);}
-  const links=element('div','dialog-links');links.append(safeLink(repo.html_url,'Open repository ↗'),safeLink(repo.html_url+'/issues','Issues ↗'),safeLink(repo.html_url+'/pulls','Pull requests ↗'));
-  if(repo.homepage&&/^https:\/\//.test(repo.homepage)){const h=element('a','detail-link','Homepage ↗');h.href=repo.homepage;h.target='_blank';h.rel='noopener noreferrer';links.append(h);}
-  if(Array.isArray(repo.topics)&&repo.topics.length)links.append(element('span','desc','Topics: '+repo.topics.join(', ')));
-  const clone=action('Copy clone URL',async()=>{try{await navigator.clipboard.writeText('https://github.com/'+state.data.profile.login+'/'+repo.name+'.git');clone.textContent='Copied!';}catch{clone.textContent='Copy unavailable';}});links.append(clone);
-  const body=element('div','detail-body');body.append(element('p','desc','Loading languages, commits and releases…'));
-  content.replaceChildren(stats,links,body);if(!dialog.open)dialog.showModal();
+  const recent=store.get('ghx-recent',[]);
+  $('#recentChips').innerHTML=recent.map(u=>'<button type="button" class="chip" data-recent="'+esc(u)+'">'+esc(u)+'</button>').join('');
+  $$('#recentChips .chip').forEach(b=>b.addEventListener('click',()=>loadProfile(b.dataset.recent)));}
+function currentView(){return{user:state.user,theme:document.documentElement.dataset.theme||'dark',
+  accent:document.documentElement.dataset.accent||'periwinkle',
+  filters:{q:$('#repoSearch').value,type:$('#typeFilter').value,sort:$('#sortSelect').value,
+    lang:$('#langFilter').value,topic:$('#topicFilter').value,status:$('#statusFilter').value,
+    lic:$('#licenseFilter').value,home:$('#homeFilter').value,saved:$('#savedOnly').checked},
+  savedAt:new Date().toISOString()};}
+function saveView(){
+  const views=store.get('ghx-views',[]);views.unshift(currentView());
+  store.set('ghx-views',views.slice(0,12));renderSavedViews();toast('View saved in this browser');}
+function renderSavedViews(){
+  const views=store.get('ghx-views',[]),box=$('#savedViews');
+  box.innerHTML=views.length?views.map((v,i)=>'<div class="item row gap" style="justify-content:space-between">'+
+    '<span><strong>'+esc(v.user)+'</strong> <span class="muted">· '+esc(v.theme)+' · '+esc(v.accent)+' · '+
+    new Date(v.savedAt).toLocaleString('en-CA')+'</span></span><span class="row gap">'+
+    '<button class="btn" type="button" data-apply-view="'+i+'">Apply</button>'+
+    '<button class="btn ghost" type="button" data-delete-view="'+i+'">Delete</button></span></div>').join('')
+    :'<p class="muted">No saved views yet.</p>';
+  box.querySelectorAll('[data-apply-view]').forEach(b=>b.addEventListener('click',async()=>{
+    const v=views[Number(b.dataset.applyView)];setTheme(v.theme);setAccent(v.accent);
+    await loadProfile(v.user);
+    const f=v.filters||{};$('#repoSearch').value=f.q||'';$('#typeFilter').value=f.type||'original';
+    $('#sortSelect').value=f.sort||'updated';$('#langFilter').value=f.lang||'';
+    $('#topicFilter').value=f.topic||'';$('#statusFilter').value=f.status||'';
+    $('#licenseFilter').value=f.lic||'';$('#homeFilter').value=f.home||'';
+    $('#savedOnly').checked=!!f.saved;state.repoShown=30;renderRepos();showView('repos');
+    toast('Saved view applied');}));
+  box.querySelectorAll('[data-delete-view]').forEach(b=>b.addEventListener('click',()=>{
+    const list=store.get('ghx-views',[]);list.splice(Number(b.dataset.deleteView),1);
+    store.set('ghx-views',list);renderSavedViews();toast('Saved view deleted');}));}
+/* ---------- view switching / theme ---------- */
+function showView(view,opts){
+  opts=opts||{};
+  $$('[data-panel]').forEach(p=>p.classList.toggle('active',p.dataset.panel===view));
+  $$('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
+  $$('.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.view===view&&
+    (!opts.people||b.dataset.people===opts.people)&&(!opts.discover||b.dataset.discover===opts.discover)));
+  if(location.hash!=='#'+view)history.replaceState(null,'','#'+view);
+  if(view==='starred')loadStarred();
+  if(view==='people')loadPeople(opts.people||state.peopleTab||'followers');
+  if(view==='discover'&&opts.discover==='releases')loadReleases();
+  $('#main').scrollIntoView({behavior:'smooth',block:'start'});}
+function setTheme(theme){
+  document.documentElement.dataset.theme=theme;store.set('ghx-theme',theme);
+  $('#lightBtn').classList.toggle('active',theme==='light');
+  $('#darkBtn').classList.toggle('active',theme==='dark');
+  document.querySelector('meta[name=theme-color]').content=theme==='light'?'#eceef2':'#17181c';}
+function setAccent(accent){
+  document.documentElement.dataset.accent=accent;store.set('ghx-accent',accent);
+  $('#accentSelect').value=accent;}
+function setDensity(density){
+  document.documentElement.dataset.density=density;store.set('ghx-density',density);
+  $('#densityBtn').textContent=density==='compact'?'Comfortable':'Compact';
+  $('#densityBtn').setAttribute('aria-pressed',density==='compact');}
+/* ---------- load profile ---------- */
+async function loadProfile(user){
+  user=(user||'').trim();if(!user){toast('Enter a GitHub username');return;}
+  state.user=user;state.starred=null;state.people={};state.orgs=null;state.gists=null;
+  state.activity=[];state.repoShown=30;state.starredShown=30;
+  $('#userInput').value=user;setStatus('Loading public profile for '+user+'…');
+  const url=new URL(location.href);url.searchParams.set('user',user);
+  history.replaceState(null,'',url);
   try{
-    const key=state.data.profile.login+'/'+repo.name,cached=detailCache.get(key);
-    const data=cached&&Date.now()-cached.time<300000?cached.data:await loadRepoDetail(state.data.profile.login,repo.name,{signal:c.signal});
-    if(c.signal.aborted)return;detailCache.set(key,{data,time:Date.now()});if(detailCache.size>10)detailCache.delete(detailCache.keys().next().value);
-    body.replaceChildren();
-    const lang=element('section','detail-section');lang.append(element('h3','','Code language breakdown'));
-    const ranked=languageBreakdown(data.languages);if(!ranked.length)lang.append(element('p','desc','No language data available.'));
-    for(const entry of ranked.slice(0,12)){const row=element('div','detail-language');const text=element('div','');text.append(element('span','',entry.name),element('strong','',entry.percent.toFixed(1)+'%'));const bar=element('div','detail-bar');const fill=element('span');fill.style.width=entry.percent+'%';fill.style.setProperty('--lang-color',languageColor(entry.name));bar.append(fill);row.append(text,bar);lang.append(row);}
-    body.append(lang);
-    const commits=element('section','detail-section');commits.append(element('h3','','Latest commits'));
-    for(const x of (Array.isArray(data.commits)?data.commits:[])){const row=element('div','detail-row');const label=String(x.commit?.message||'Commit').split('\n')[0];row.append(safeLink(x.html_url,label),element('small','',dateOnly(x.commit?.author?.date)+' · '+String(x.sha||'').slice(0,7)));commits.append(row);}
-    if(!data.commits?.length)commits.append(element('p','desc','No recent commits returned.'));body.append(commits);
-    const releases=element('section','detail-section');releases.append(element('h3','','Recent releases'));
-    for(const x of (Array.isArray(data.releases)?data.releases:[])){const row=element('div','detail-row');row.append(safeLink(x.html_url,x.name||x.tag_name||'Release'),element('small','',dateOnly(x.published_at)));releases.append(row);}
-    if(!data.releases?.length)releases.append(element('p','desc','No public releases returned.'));body.append(releases);
-    const contributors=element('section','detail-section');contributors.append(element('h3','','Top contributors'));
-    for(const x of (Array.isArray(data.contributors)?data.contributors:[])){const row=element('div','detail-row');row.append(safeLink(x.html_url,x.login||'Contributor'),element('small','',number(x.contributions)+' contributions'));contributors.append(row);}
-    if(!data.contributors?.length)contributors.append(element('p','desc','No contributor data returned.'));body.append(contributors);
-    if(data.errors.length)body.append(element('p','desc','Some sections are unavailable: '+data.errors.map(r=>r.name).join(', ')+'.'));
-  }catch(error){if(!c.signal.aborted)body.replaceChildren(element('p','desc',error.message));}
+    if(FIXTURE){const f=fixtureData(user);state.profile=f.profile;state.repos=f.repos;
+      state.people.followers=f.followers;state.orgs=f.orgs;state.partial=false;}
+    else{state.profile=await api('/users/'+encodeURIComponent(user));
+      const repoPath=state.profile.type==='Organization'
+        ?'/orgs/'+encodeURIComponent(user)+'/repos?type=public&sort=updated'
+        :'/users/'+encodeURIComponent(user)+'/repos?type=owner&sort=updated';
+      state.repos=await apiPages(repoPath,10);
+      state.partial=state.profile.public_repos>state.repos.length;
+      apiPages('/users/'+encodeURIComponent(user)+'/followers',1)
+        .then(f=>{state.people.followers=f;renderRail();}).catch(()=>{});
+      api('/users/'+encodeURIComponent(user)+'/orgs?per_page=100')
+        .then(o=>{state.orgs=o;$('#tabOrgs').textContent=fmt(o.length);renderRail();}).catch(()=>{});}
+    renderProfile();renderRail();
+    const recent=[user,...store.get('ghx-recent',[]).filter(u=>u.toLowerCase()!==user.toLowerCase())].slice(0,6);
+    store.set('ghx-recent',recent);renderRecent();
+    setStatus('Loaded '+fmt(state.repos.length)+' public repositories for '+state.profile.login+
+      (state.partial?' (partial — first 1,000)':'')+'.');
+  }catch(e){setStatus(e.message,true);toast(e.message);}
 }
-$('repo-close').addEventListener('click',()=>$('repo-dialog').close());$('repo-dialog').addEventListener('close',()=>detailController?.abort());
-$('compare-open').addEventListener('click',()=>{$('compare-content').replaceChildren();$('compare-user').value='';$('compare-dialog').showModal();});
-$('compare-close').addEventListener('click',()=>$('compare-dialog').close());$('compare-dialog').addEventListener('close',()=>compareController?.abort());
-$('compare-form').addEventListener('submit',async e=>{
-  e.preventDefault();const username=$('compare-user').value.trim();const content=$('compare-content');compareController?.abort();const c=new AbortController();compareController=c;content.replaceChildren(element('p','desc','Loading comparison…'));
-  try{
-    const cached=cache.get(username.toLowerCase()),other=cached&&Date.now()-cached.time<300000?cached.data:await loadProfile(username,{signal:c.signal});if(c.signal.aborted)return;
-    const current=state.data;const stats=[summarize(current.repos),summarize(other.repos)];
-    const grid=element('div','compare-grid');
-    for(const data of [current,other]){const card=element('div','compare-person');const img=element('img');img.src=safeGithubUrl(data.profile.avatar_url,true)||'./favicon.svg';img.alt='';img.referrerPolicy='no-referrer';card.append(img,element('strong','',data.profile.login));grid.append(card);}
-    for(const [label,v1,v2] of [['Followers',current.profile.followers,other.profile.followers],['Public repos',current.profile.public_repos,other.profile.public_repos],['Original repos loaded',stats[0].original,stats[1].original],['Stars on loaded originals',stats[0].stars,stats[1].stars],['Forks of loaded originals',stats[0].forks,stats[1].forks],['Open issues & PRs (originals)',repoInsights(current.repos).openIssues,repoInsights(other.repos).openIssues],['Top language',stats[0].languages[0]?.[0]||'—',stats[1].languages[0]?.[0]||'—']]){
-      const line=element('div','compare-row');line.append(element('strong','',number(v1)),element('span','',label),element('strong','',number(v2)));
-      const max=Math.max(Number(v1)||0,Number(v2)||0);
-      if(max>0){const bars=element('div','compare-bars');
-        for(const v of [v1,v2]){const track=element('div','compare-track');const fill=element('span');fill.style.width=((Number(v)||0)/max*100)+'%';track.append(fill);bars.append(track);}
-        line.append(bars);}
-      grid.append(line);
-    }
-    content.replaceChildren(grid,element('p','desc','Public data only. Repository insights reflect the loaded portion of each account.'));
-  }catch(error){if(!c.signal.aborted)content.replaceChildren(element('p','desc',error.message));}
-});
-$('copy-profile').addEventListener('click',async()=>{
- try{const url=new URL(location.href);url.searchParams.set('user',state.data.profile.login);url.hash='';await navigator.clipboard.writeText(url.href);setText('copy-profile','Copied!');setTimeout(()=>setText('copy-profile','Copy profile link'),2000);}catch{setText('copy-profile','Copy unavailable');}
-});
-$('refresh-profile').addEventListener('click',()=>search($('username').value,{refresh:true}));
-$('export-repos').addEventListener('click',()=>{
- if(!state.data)return;const url=URL.createObjectURL(new Blob([exportReposCsv(matches())],{type:'text/csv;charset=utf-8'}));const link=element('a');link.href=url;link.download=state.data.profile.login+'-repositories.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-});
-
-function download(name, content, type){const url=URL.createObjectURL(new Blob([content],{type}));const link=element('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-$('export-json').addEventListener('click',()=>{if(state.data)download(state.data.profile.login+'-repositories.json',exportReposJson(state.data.profile,matches()),'application/json;charset=utf-8');});
-$('copy-summary').addEventListener('click',async()=>{
-  if(!state.data)return;
-  try{await navigator.clipboard.writeText(profileSummary(state.data.profile,state.data.repos));setText('copy-summary','Copied!');}
-  catch{setText('copy-summary','Copy unavailable');}
-  setTimeout(()=>setText('copy-summary','Copy summary'),2000);
-});
-$('rate-limit').addEventListener('click',async()=>{
-  setText('rate-result','Checking…');
-  try{const r=await loadRateLimit();setText('rate-result',number(r.remaining)+' / '+number(r.limit)+' left, resets '+new Date(r.reset*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}));}
-  catch(error){setText('rate-result',error.message);}
-});
-document.addEventListener('keydown',event=>{
-  const tag=document.activeElement?.tagName;
-  if(event.key==='/'&&tag!=='INPUT'&&tag!=='SELECT'&&tag!=='TEXTAREA'){event.preventDefault();$('username').focus();$('username').select();}
-  if((event.key==='t'||event.key==='T')&&tag!=='INPUT'&&tag!=='SELECT'&&tag!=='TEXTAREA')theme(document.documentElement.classList.contains('dark')?'light':'dark');
-});
-if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(()=>{});
-
-// --- Premium layout: profile chrome, extras, share card, saved views ---
-function greetingFor(date = new Date()) {
-  const h = date.getHours();
-  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+/* ---------- wiring ---------- */
+function init(){
+  if(FIXTURE)$('#fixtureBanner').hidden=false;
+  setTheme(document.documentElement.dataset.theme||'dark');
+  setAccent(document.documentElement.dataset.accent||'periwinkle');
+  setDensity(document.documentElement.dataset.density||'comfortable');
+  renderRecent();renderSavedViews();
+  $('#searchForm').addEventListener('submit',e=>{e.preventDefault();loadProfile($('#userInput').value);});
+  $('#refreshBtn').addEventListener('click',()=>loadProfile(state.user));
+  $('#viewProfile').addEventListener('click',openProfileDetail);
+  const profileLink=()=>location.origin+location.pathname+'?user='+encodeURIComponent(state.user)+'#insights';
+  $('#copyLink').addEventListener('click',()=>copyText(profileLink(),'Profile link copied'));
+  $('#shareCopy').addEventListener('click',()=>copyText(profileLink(),'Profile link copied'));
+  $('#shareEmbed').addEventListener('click',()=>copyText(
+    '[GitHub Explorer — '+state.user+']('+profileLink()+')','Embed markdown copied'));
+  $('#sharePng').addEventListener('click',sharePng);
+  $('#exportCsv').addEventListener('click',exportCsv);
+  $('#exportJson').addEventListener('click',exportJson);
+  $('#copySummary').addEventListener('click',()=>copyText(summaryText(),'Summary copied'));
+  $('#compareBtn').addEventListener('click',()=>$('#compareDialog').showModal());
+  $('#compareClose').addEventListener('click',()=>$('#compareDialog').close());
+  $('#compareForm').addEventListener('submit',compare);
+  $('#repoClose').addEventListener('click',()=>$('#repoDialog').close());
+  $$('.nav button,.tabs button').forEach(b=>b.addEventListener('click',()=>
+    showView(b.dataset.view,{people:b.dataset.people,discover:b.dataset.discover})));
+  $$('[data-goto]').forEach(b=>b.addEventListener('click',()=>
+    showView(b.dataset.goto,{people:b.dataset.people})));
+  $$('[data-people-tab]').forEach(b=>b.addEventListener('click',()=>loadPeople(b.dataset.peopleTab)));
+  $('#peopleSearch').addEventListener('input',()=>{state.peopleShown=30;renderPeople();});
+  $('#peopleMore').addEventListener('click',()=>{state.peopleShown+=30;renderPeople();});
+  $('#starredSearch').addEventListener('input',()=>{state.starredShown=30;renderStarred();});
+  $('#starredMore').addEventListener('click',()=>{state.starredShown+=30;renderStarred();});
+  ['repoSearch','typeFilter','sortSelect','langFilter','topicFilter','statusFilter','licenseFilter','homeFilter','savedOnly']
+    .forEach(id=>$('#'+id).addEventListener('input',()=>{state.repoShown=30;renderRepos();}));
+  $('#repoMore').addEventListener('click',()=>{state.repoShown+=30;renderRepos();});
+  $('#clearFilters').addEventListener('click',()=>{
+    $('#repoSearch').value='';$('#typeFilter').value='original';$('#sortSelect').value='updated';
+    $('#langFilter').value='';$('#topicFilter').value='';$('#statusFilter').value='';
+    $('#licenseFilter').value='';$('#homeFilter').value='';$('#savedOnly').checked=false;
+    state.repoShown=30;renderRepos();toast('Filters cleared');});
+  $('#saveViewBtn').addEventListener('click',saveView);
+  $('#saveViewBtn2').addEventListener('click',saveView);
+  $('#activityBtn').addEventListener('click',loadActivity);
+  $('#activityFilter').addEventListener('change',()=>{if(state.activity.length)renderActivity();});
+  $('#activityMore').addEventListener('click',()=>{state.activityShown+=20;renderActivity();});
+  $('#langBytesBtn').addEventListener('click',loadLangBytes);
+  $('#releasesBtn').addEventListener('click',loadReleases);
+  $('#globalForm').addEventListener('submit',globalSearch);
+  $('#trendBtn').addEventListener('click',loadTrending);
+  $('#lightBtn').addEventListener('click',()=>setTheme('light'));
+  $('#darkBtn').addEventListener('click',()=>setTheme('dark'));
+  $('#accentSelect').addEventListener('change',e=>setAccent(e.target.value));
+  $('#densityBtn').addEventListener('click',()=>
+    setDensity(document.documentElement.dataset.density==='compact'?'comfortable':'compact'));
+  $('#apiLimitBtn').addEventListener('click',async()=>{
+    const box=$('#apiLimit');box.textContent='Checking…';
+    try{if(FIXTURE){box.textContent='Demo fixture — no API calls used.';return;}
+      const d=await api('/rate_limit');const c=d.resources.core;
+      box.textContent=c.remaining+' of '+c.limit+' core requests left · resets '+
+        new Date(c.reset*1000).toLocaleTimeString('en-CA');
+    }catch(e){box.textContent=e.message;}});
+  document.addEventListener('keydown',e=>{
+    if(e.target.matches('input,select,textarea'))return;
+    if(e.key==='/'){e.preventDefault();$('#userInput').focus();$('#userInput').select();}
+    if(e.key.toLowerCase()==='t')setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');});
+  let installPrompt=null;
+  addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('#installBtn').hidden=false;});
+  $('#installBtn').addEventListener('click',async()=>{if(!installPrompt)return;
+    installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$('#installBtn').hidden=true;});
+  if('serviceWorker' in navigator&&location.protocol.startsWith('http'))
+    navigator.serviceWorker.register('sw.js').catch(()=>{});
+  const start=(location.hash||'').replace('#','');
+  loadProfile(state.user).then(()=>{
+    if(['overview','insights','repos','starred','people','discover'].includes(start))showView(start);});
 }
-function metaRow(icon, text, href) {
-  const row = element('div', 'meta-row');
-  row.append(element('span', 'meta-icon', icon));
-  if (href) { const a = element('a', '', text); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; row.append(a); }
-  else row.append(element('span', '', text));
-  return row;
-}
-function renderProfileChrome() {
-  const { profile, repos } = state.data;
-  const stats = summarize(repos);
-  const first = String(profile.name || profile.login).split(' ')[0];
-  setText('greeting', greetingFor() + ', ' + first);
-  $('hireable-dot').hidden = !profile.hireable;
-  const meta = [];
-  if (profile.company) meta.push(metaRow('▦', profile.company));
-  if (profile.location) meta.push(metaRow('◎', profile.location));
-  if (profile.blog && /^https:\/\//.test(profile.blog)) meta.push(metaRow('⌁', profile.blog.replace(/^https:\/\//, ''), profile.blog));
-  if (profile.twitter_username) meta.push(metaRow('𝕏', '@' + profile.twitter_username, 'https://x.com/' + encodeURIComponent(profile.twitter_username)));
-  if (profile.type && profile.type !== 'User') meta.push(metaRow('◈', profile.type));
-  $('profile-meta').replaceChildren(...meta);
-  $('followers-count').querySelector('strong').textContent = number(profile.followers);
-  $('following-count').querySelector('strong').textContent = number(profile.following);
-  setText('gists-count', number(profile.public_gists));
-  setText('tab-repos', number(profile.public_repos));
-  setText('tab-gists', number(profile.public_gists));
-  setText('tab-followers', number(profile.followers));
-  // Share card
-  $('rail').hidden = false;
-  const shareAvatar = $('share-avatar');
-  shareAvatar.src = safeGithubUrl(profile.avatar_url, true) || './favicon.svg';
-  shareAvatar.alt = '';
-  shareAvatar.onerror = () => { shareAvatar.onerror = null; shareAvatar.src = './favicon.svg'; };
-  setText('share-name', profile.name || profile.login);
-  setText('share-handle', '@' + profile.login + (profile.location ? ' · ' + profile.location : ''));
-  setText('share-url', 'github.com/' + profile.login);
-  setText('share-followers', number(profile.followers));
-  setText('share-following', number(profile.following));
-  setText('share-stars', number(stats.stars));
-  setText('share-repos', number(profile.public_repos));
-  // Highlights derived from public data (no invented awards)
-  const years = Math.max(0, Math.floor((Date.now() - new Date(profile.created_at)) / 31557600000));
-  const langs = new Set(repos.filter(r => !r.fork).map(r => r.language).filter(Boolean)).size;
-  const badges = [
-    ['☆', number(stats.stars) + ' stars'], ['▤', number(stats.original) + ' originals'],
-    ['♙', number(profile.followers) + ' followers'], ['◷', years + (years === 1 ? ' year' : ' years') + ' on GitHub'],
-    ['</>', langs + ' languages'], ['⑂', number(stats.forks) + ' forks received'],
-  ];
-  $('highlights').replaceChildren(...badges.map(([icon, label]) => {
-    const b = element('span', 'highlight-badge'); b.append(element('i', '', icon), document.createTextNode(label)); return b;
-  }));
-  $('highlights-panel').hidden = false;
-}
-function personRow(person) {
-  const row = element('div', 'person-row');
-  const img = element('img', 'person-avatar'); img.src = safeGithubUrl(person.avatar_url, true) || './favicon.svg';
-  img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer';
-  img.onerror = () => { img.onerror = null; img.src = './favicon.svg'; };
-  const info = element('div', 'person-info');
-  const name = action(person.login, () => search(person.login), 'Explore ' + person.login);
-  name.className = 'repo-name person-name';
-  info.append(name, element('small', '', person.type === 'Organization' ? 'Organization' : 'GitHub user'));
-  const explore = action('Explore', () => search(person.login), 'Explore ' + person.login);
-  row.append(img, info, explore);
-  return row;
-}
-function renderPeople() {
-  const list = state.extras?.[state.peopleKind] || [];
-  const q = $('people-filter').value.trim().toLowerCase();
-  const filtered = list.filter(p => !q || p.login.toLowerCase().includes(q));
-  const visible = filtered.slice(0, state.peopleLimit);
-  $('people').replaceChildren(...(visible.length ? visible.map(personRow)
-    : [element('p', 'desc', state.extras ? 'No ' + state.peopleKind + ' match.' : 'Loading people…')]));
-  $('people-more').hidden = visible.length >= filtered.length;
-  for (const [id, kind] of [['people-followers', 'followers'], ['people-following', 'following']]) {
-    $(id).classList.toggle('active', state.peopleKind === kind);
-    $(id).setAttribute('aria-pressed', String(state.peopleKind === kind));
-  }
-}
-function renderStarred() {
-  const list = state.extras?.starred || [];
-  const q = $('starred-filter').value.trim().toLowerCase();
-  const filtered = list.filter(r => !q || [r.full_name, r.description, r.language].some(v => String(v || '').toLowerCase().includes(q)));
-  const visible = filtered.slice(0, state.starredLimit);
-  $('starred').replaceChildren(...(visible.length ? visible.map(repo => {
-    const card = element('article', 'repo starred-card');
-    card.style.setProperty('--lang-color', languageColor(repo.language));
-    const top = element('div', 'repo-top');
-    top.append(safeLink(repo.html_url, repo.full_name || repo.name), element('span', 'repo-badge', 'Public'));
-    const info = element('div', 'repo-info');
-    const lang = element('span', 'language'); lang.append(element('i'), document.createTextNode(repo.language || 'Unclassified'));
-    info.append(lang, element('span', '', '☆ ' + number(repo.stargazers_count)), element('span', '', '⑂ ' + number(repo.forks_count)));
-    card.append(top, element('p', '', repo.description || 'No repository description'), info);
-    return card;
-  }) : [element('p', 'desc', state.extras ? 'No starred repositories match.' : 'Loading starred repositories…')]));
-  $('starred-more').hidden = visible.length >= filtered.length;
-  setText('tab-starred', state.extras ? number(list.length) + (list.length >= 100 ? '+' : '') : '');
-}
-function renderOrganizations(orgs) {
-  setText('tab-orgs', number(orgs.length));
-  setText('orgs-count', orgs.length ? number(orgs.length) + ' total' : '');
-  $('organizations').replaceChildren(...(orgs.length ? orgs.map(org => {
-    const row = element('div', 'person-row');
-    const img = element('img', 'person-avatar org-avatar'); img.src = safeGithubUrl(org.avatar_url, true) || './favicon.svg';
-    img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer';
-    img.onerror = () => { img.onerror = null; img.src = './favicon.svg'; };
-    const info = element('div', 'person-info');
-    info.append(safeLink(org.html_url || ('https://github.com/' + org.login), org.login),
-      element('small', '', org.description || 'Organization'));
-    const explore = action('Explore', () => search(org.login), 'Explore ' + org.login);
-    row.append(img, info, explore);
-    return row;
-  }) : [element('p', 'desc', 'No public organizations.')]));
-  $('side-orgs').replaceChildren(...orgs.slice(0, 8).map(org => {
-    const b = action('', () => search(org.login), 'Explore organization ' + org.login);
-    b.className = 'side-org';
-    const img = element('img'); img.src = safeGithubUrl(org.avatar_url, true) || './favicon.svg'; img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer';
-    b.append(img, element('small', '', org.login));
-    return b;
-  }));
-  $('side-orgs-panel').hidden = !orgs.length;
-}
-function renderGists(gists) {
-  $('gists').replaceChildren(...(gists.length ? gists.slice(0, 8).map(gist => {
-    const row = element('div', 'event-row');
-    const symbol = element('span', 'event-icon', '</>'); symbol.dataset.tone = 'violet'; symbol.setAttribute('aria-hidden', 'true');
-    const left = element('div');
-    left.append(safeLink(gist.html_url, gistTitle(gist)),
-      element('small', '', Object.keys(gist.files || {}).length + ' file(s) · updated ' + dateOnly(gist.updated_at)));
-    row.append(symbol, left, element('span', '', gist.public ? 'Public' : 'Secret'));
-    return row;
-  }) : [element('p', 'desc', 'No public gists.')]));
-}
-async function loadExtras(login) {
-  extrasController?.abort();
-  const c = new AbortController(); extrasController = c;
-  state.peopleLimit = 24; state.starredLimit = 12;
-  try {
-    const extras = await loadProfileExtras(login, { signal: c.signal });
-    if (c.signal.aborted || state.data?.profile.login !== login) return;
-    state.extras = extras;
-    renderPeople(); renderStarred(); renderOrganizations(extras.organizations); renderGists(extras.gists);
-    $('rail-followers').replaceChildren(...(extras.followers.length
-      ? extras.followers.slice(0, 5).map(personRow) : [element('p', 'desc', 'No public followers returned.')]));
-    if (extras.errors.length) setText('starred-desc', 'Some lists are unavailable right now: ' + extras.errors.map(e => e.name).join(', ') + '.');
-  } catch (error) {
-    if (c.signal.aborted) return;
-    for (const id of ['people', 'starred', 'organizations', 'gists', 'rail-followers'])
-      $(id).replaceChildren(element('p', 'desc', error.message || 'Unavailable.'));
-  }
-}
-async function loadReleasesPanel() {
-  if (!state.data) return;
-  const login = state.data.profile.login;
-  $('releases').replaceChildren(element('p', 'desc', 'Loading releases…'));
-  try {
-    const releases = await loadReleases(login, state.data.repos);
-    if (state.data?.profile.login !== login) return;
-    $('releases').replaceChildren(...(releases.length ? releases.map(rel => {
-      const row = element('div', 'event-row');
-      const symbol = element('span', 'event-icon', '◇'); symbol.dataset.tone = 'blue'; symbol.setAttribute('aria-hidden', 'true');
-      const left = element('div');
-      left.append(safeLink(rel.html_url, rel.repo + ' ' + (rel.tag_name || '')),
-        element('small', '', (rel.name && rel.name !== rel.tag_name ? rel.name + ' · ' : '') + dateOnly(rel.published_at)));
-      row.append(symbol, left, element('span', '', rel.prerelease ? 'Pre-release' : 'Release'));
-      return row;
-    }) : [element('p', 'desc', 'No releases on the top original repositories.')]));
-  } catch (error) {
-    if (state.data?.profile.login === login) $('releases').replaceChildren(element('p', 'desc', error.message));
-  }
-}
-async function loadTrendingPanel() {
-  trendingController?.abort();
-  const c = new AbortController(); trendingController = c;
-  $('trending').replaceChildren(element('p', 'desc', 'Loading trending search…'));
-  try {
-    const items = await loadTrending(Number($('trending-days').value), { signal: c.signal });
-    if (c.signal.aborted) return;
-    $('trending').replaceChildren(...items.map((repo, i) => {
-      const row = element('div', 'event-row trending-row');
-      const left = element('div');
-      left.append(safeLink(repo.html_url, repo.full_name),
-        element('small', '', (repo.description || repo.language || 'Repository').slice(0, 90)));
-      row.append(element('span', 'trend-rank', String(i + 1)), left, element('span', '', '☆ ' + number(repo.stargazers_count)));
-      return row;
-    }));
-  } catch (error) {
-    if (!c.signal.aborted) $('trending').replaceChildren(element('p', 'desc', error.message));
-  }
-}
-$('trending-days').addEventListener('change', loadTrendingPanel);
-$('load-releases').addEventListener('click', loadReleasesPanel);
-$('people-followers').addEventListener('click', () => { state.peopleKind = 'followers'; state.peopleLimit = 24; renderPeople(); });
-$('people-following').addEventListener('click', () => { state.peopleKind = 'following'; state.peopleLimit = 24; renderPeople(); });
-$('people-filter').addEventListener('input', () => { state.peopleLimit = 24; renderPeople(); });
-$('people-more').addEventListener('click', () => { state.peopleLimit += 24; renderPeople(); });
-$('starred-filter').addEventListener('input', () => { state.starredLimit = 12; renderStarred(); });
-$('starred-more').addEventListener('click', () => { state.starredLimit += 12; renderStarred(); });
-$('followers-count').addEventListener('click', () => { state.peopleKind = 'followers'; renderPeople(); $('people-section').scrollIntoView({ behavior: 'smooth' }); });
-$('following-count').addEventListener('click', () => { state.peopleKind = 'following'; renderPeople(); $('people-section').scrollIntoView({ behavior: 'smooth' }); });
-$('load-bytes').addEventListener('click', async () => {
-  if (!state.data) return;
-  const login = state.data.profile.login;
-  $('load-bytes').disabled = true;
-  $('language-bytes').replaceChildren(element('p', 'desc', 'Loading language bytes…'));
-  try {
-    const { languages, sampled, requested } = await loadLanguageBytes(login, state.data.repos);
-    if (state.data?.profile.login !== login) return;
-    const ranked = languageBreakdown(languages);
-    const total = ranked.reduce((s, e) => s + e.bytes, 0);
-    setText('bytes-desc', 'Sampled ' + sampled + ' of top ' + requested + ' original repositories · ' + formatBytes(total) + ' of source code.');
-    $('language-bytes').replaceChildren(...(ranked.length ? ranked.slice(0, 10).map(entry => {
-      const row = element('div', 'detail-language');
-      const text = element('div', '');
-      text.append(element('span', '', entry.name), element('strong', '', formatBytes(entry.bytes) + ' · ' + entry.percent.toFixed(1) + '%'));
-      const bar = element('div', 'detail-bar'); const fill = element('span');
-      fill.style.width = entry.percent + '%'; fill.style.setProperty('--lang-color', languageColor(entry.name));
-      bar.append(fill); row.append(text, bar); return row;
-    }) : [element('p', 'desc', 'No language byte data returned.')]));
-  } catch (error) {
-    $('language-bytes').replaceChildren(element('p', 'desc', error.message));
-  } finally { $('load-bytes').disabled = false; }
-});
-$('global-search').addEventListener('submit', async event => {
-  event.preventDefault();
-  const query = $('global-query').value, type = $('global-type').value;
-  globalController?.abort(); const c = new AbortController(); globalController = c;
-  $('global-results').replaceChildren(element('p', 'desc', 'Searching GitHub…'));
-  try {
-    const items = await searchGitHub(query, type, { signal: c.signal });
-    if (c.signal.aborted) return;
-    $('global-results').replaceChildren(...(items.length ? items.map(item =>
-      type === 'users' ? personRow(item) : (() => {
-        const row = element('div', 'event-row');
-        const left = element('div');
-        left.append(safeLink(item.html_url, item.full_name),
-          element('small', '', (item.description || item.language || 'Repository').slice(0, 110)));
-        const explore = action('Owner', () => search(item.owner.login), 'Explore ' + item.owner.login);
-        row.append(element('span', 'event-icon', '▤'), left, element('span', '', '☆ ' + number(item.stargazers_count)), explore);
-        return row;
-      })()) : [element('p', 'desc', 'No results.')]));
-  } catch (error) {
-    if (!c.signal.aborted) $('global-results').replaceChildren(element('p', 'desc', error.message));
-  }
-});
-// Share card actions
-function explorerUrl() {
-  const url = new URL(location.href);
-  url.searchParams.set('user', state.data.profile.login); url.hash = '';
-  return url.href;
-}
-async function copyText(text, id, label) {
-  try { await navigator.clipboard.writeText(text); setText(id, 'Copied!'); }
-  catch { setText(id, 'Copy unavailable'); }
-  setTimeout(() => setText(id, label), 2000);
-}
-$('share-copy').addEventListener('click', () => { if (state.data) copyText(explorerUrl(), 'share-copy', 'Copy link'); });
-$('share-embed').addEventListener('click', () => {
-  if (!state.data) return;
-  const p = state.data.profile;
-  copyText('[![GitHub Explorer — ' + p.login + '](' + (safeGithubUrl(p.avatar_url, true) || '') + ')](' + explorerUrl() + ')', 'share-embed', 'Embed');
-});
-$('share-png').addEventListener('click', async () => {
-  if (!state.data) return;
-  const { profile, repos } = state.data, stats = summarize(repos);
-  const canvas = document.createElement('canvas'); canvas.width = 1200; canvas.height = 630;
-  const ctx = canvas.getContext('2d');
-  const grad = ctx.createLinearGradient(0, 0, 1200, 630);
-  grad.addColorStop(0, '#160b33'); grad.addColorStop(.55, '#4c1d95'); grad.addColorStop(1, '#1e3a8a');
-  ctx.fillStyle = grad; ctx.fillRect(0, 0, 1200, 630);
-  ctx.fillStyle = 'rgba(255,255,255,.08)';
-  for (const [x, y, r] of [[1050, 80, 190], [1120, 540, 240], [90, 580, 150]]) { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); }
-  ctx.fillStyle = '#c4b5fd'; ctx.font = '700 30px system-ui, sans-serif';
-  ctx.fillText('</>  GitHub Explorer', 70, 85);
-  ctx.textAlign = 'right'; ctx.fillText('github.com/' + profile.login, 1130, 85); ctx.textAlign = 'left';
-  const drawText = () => {
-    ctx.fillStyle = '#ffffff'; ctx.font = '800 76px system-ui, sans-serif';
-    ctx.fillText(String(profile.name || profile.login).slice(0, 26), 330, 275);
-    ctx.fillStyle = '#ddd6fe'; ctx.font = '400 36px system-ui, sans-serif';
-    ctx.fillText('@' + profile.login + (profile.location ? ' · ' + profile.location : ''), 332, 335);
-    const items = [[number(profile.followers), 'Followers'], [number(profile.following), 'Following'],
-      [number(stats.stars), 'Stars'], [number(profile.public_repos), 'Public repos']];
-    items.forEach(([value, label], i) => {
-      const x = 80 + i * 275;
-      ctx.fillStyle = 'rgba(255,255,255,.10)';
-      ctx.beginPath(); ctx.roundRect(x, 430, 245, 130, 24); ctx.fill();
-      ctx.fillStyle = '#ffffff'; ctx.font = '800 52px system-ui, sans-serif'; ctx.fillText(value, x + 28, 500);
-      ctx.fillStyle = '#c4b5fd'; ctx.font = '600 26px system-ui, sans-serif'; ctx.fillText(label, x + 28, 540);
-    });
-    canvas.toBlob(blob => {
-      if (!blob) { setText('share-note', 'PNG generation unavailable in this browser.'); return; }
-      const url = URL.createObjectURL(blob); const link = element('a');
-      link.href = url; link.download = profile.login + '-github-card.png'; link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setText('share-note', 'Share card PNG downloaded.');
-    }, 'image/png');
-  };
-  const img = new Image(); img.crossOrigin = 'anonymous'; img.referrerPolicy = 'no-referrer';
-  img.onload = () => {
-    ctx.save(); ctx.beginPath(); ctx.arc(185, 265, 105, 0, 7); ctx.clip();
-    ctx.drawImage(img, 80, 160, 210, 210); ctx.restore();
-    ctx.strokeStyle = '#a855f7'; ctx.lineWidth = 8; ctx.beginPath(); ctx.arc(185, 265, 108, 0, 7); ctx.stroke();
-    drawText();
-  };
-  img.onerror = () => {
-    ctx.fillStyle = '#7c3aed'; ctx.beginPath(); ctx.arc(185, 265, 105, 0, 7); ctx.fill();
-    ctx.fillStyle = '#fff'; ctx.font = '800 92px system-ui, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(String(profile.login).slice(0, 1).toUpperCase(), 185, 300); ctx.textAlign = 'left';
-    drawText();
-  };
-  img.src = safeGithubUrl(profile.avatar_url, true) || './favicon.svg';
-});
-// Accent + density customization (matching dark/light)
-const ACCENTS = { violet: '#a855f7', blue: '#3b82f6', teal: '#14b8a6', rose: '#f43f5e', amber: '#f59e0b' };
-function applyAccent(name) {
-  const color = ACCENTS[name] || ACCENTS.violet;
-  document.documentElement.style.setProperty('--accent-live', color);
-  $('accent-select').value = ACCENTS[name] ? name : 'violet';
-  try { localStorage.setItem('github-explorer-accent', $('accent-select').value); } catch {}
-}
-try { applyAccent(localStorage.getItem('github-explorer-accent') || 'violet'); } catch { applyAccent('violet'); }
-$('accent-select').addEventListener('change', () => applyAccent($('accent-select').value));
-function applyDensity(compact) {
-  document.body.classList.toggle('compact', compact);
-  $('density-toggle').setAttribute('aria-pressed', String(compact));
-  $('density-toggle').textContent = compact ? 'Comfortable' : 'Compact';
-  try { localStorage.setItem('github-explorer-density', compact ? 'compact' : 'comfortable'); } catch {}
-}
-try { applyDensity(localStorage.getItem('github-explorer-density') === 'compact'); } catch {}
-$('density-toggle').addEventListener('click', () => applyDensity(!document.body.classList.contains('compact')));
-// Saved views
-let savedViews = [];
-try { savedViews = JSON.parse(localStorage.getItem('github-explorer-views') || '[]'); if (!Array.isArray(savedViews)) savedViews = []; } catch {}
-function persistViews() { try { localStorage.setItem('github-explorer-views', JSON.stringify(savedViews.slice(0, 12))); } catch {} }
-function renderSavedViews() {
-  $('saved-views').replaceChildren(...(savedViews.length ? savedViews.map((view, index) => {
-    const row = element('div', 'saved-view-row');
-    const open = action(view.name, async () => {
-      theme(view.theme === 'light' ? 'light' : 'dark'); applyAccent(view.accent || 'violet');
-      await search(view.user);
-      if (!state.data) return;
-      for (const [id, value] of Object.entries(view.filters || {})) if ($(id)) $(id).value = value;
-      $('saved-filter').checked = Boolean(view.onlySaved);
-      renderRepos();
-      $('repository-section').scrollIntoView({ behavior: 'smooth' });
-    }, 'Open saved view ' + view.name);
-    open.className = 'saved-view-open';
-    const remove = action('×', () => { savedViews.splice(index, 1); persistViews(); renderSavedViews(); }, 'Delete saved view ' + view.name);
-    remove.className = 'save-button';
-    row.append(open, element('small', '', '@' + view.user), remove);
-    return row;
-  }) : [element('p', 'desc', 'No saved views yet.')]));
-}
-renderSavedViews();
-$('save-view').addEventListener('click', () => {
-  if (!state.data) return;
-  const name = $('view-name').value.trim() || state.data.profile.login + ' view';
-  const filters = {};
-  for (const id of ['repo-filter', 'repo-type', 'repo-sort', 'language-filter', 'status-filter', 'topic-filter', 'homepage-filter', 'license-filter'])
-    filters[id] = $(id).value;
-  savedViews = [{ name, user: state.data.profile.login, theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
-    accent: $('accent-select').value, filters, onlySaved: $('saved-filter').checked },
-    ...savedViews.filter(v => v.name.toLowerCase() !== name.toLowerCase())].slice(0, 12);
-  persistViews(); renderSavedViews(); $('view-name').value = '';
-});
-
-const initial = new URLSearchParams(location.search).get('user') || DEFAULT_USER;
-search(initial, { updateUrl: false });
+document.addEventListener('DOMContentLoaded',init);
