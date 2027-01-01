@@ -72,7 +72,7 @@ test('repository details are constrained to validated endpoints and partial fail
  const {loadRepoDetail,loadEvents}=await import('../site/github.js');
  const calls=[];
  const fetcher=async url=>{calls.push(url);return url.includes('languages')?json({JavaScript:100}):url.includes('commits')?json({},404):json([]);};
- const detail=await loadRepoDetail('octocat','hello-world',{fetcher});assert.equal(detail.languages.JavaScript,100);assert.deepEqual(detail.commits,[]);assert.equal(detail.errors[0].name,'commits');assert.equal(calls.length,3);
+ const detail=await loadRepoDetail('octocat','hello-world',{fetcher});assert.equal(detail.languages.JavaScript,100);assert.deepEqual(detail.commits,[]);assert.equal(detail.errors[0].name,'commits');assert.equal(calls.length,4);
  await assert.rejects(loadRepoDetail('octocat','../bad',{fetcher}),/Invalid repository/);
  await assert.rejects(loadEvents('../bad',{fetcher}),/valid GitHub/);
 });
@@ -85,4 +85,24 @@ test('language accents are deterministic and valid CSS colors', async () => {
   }
   assert.notEqual(languageColor('Python'), languageColor('JavaScript'));
   assert.notEqual(languageColor('CSS'), languageColor('Python'));
+});
+
+test('topics, top repos, health, JSON export and summary are accurate', async () => {
+  const {topicCounts,topRepositories,repoInsights,exportReposJson,profileSummary,filterAdvanced,loadRateLimit}=await import('../site/github.js');
+  const data=[
+    {...sample[0],topics:['web','ui'],description:'A',homepage:'https://example.com',license:{spdx_id:'MIT'},open_issues_count:2,size:10},
+    {...sample[1],topics:['web'],description:'',homepage:'',license:null,open_issues_count:3,size:20},
+    {...sample[3],topics:['web'],description:'fork'},
+  ];
+  assert.deepEqual(topicCounts(data),[['web',3],['ui',1]]);
+  assert.equal(topRepositories(data)[0].name,'beta');
+  const h=repoInsights(data); assert.equal(h.total,2); assert.equal(h.descriptionPercent,50); assert.equal(h.openIssues,5);
+  assert.equal(filterAdvanced(data,{kind:'all',topic:'ui'}).length,1);
+  assert.equal(filterAdvanced(data,{kind:'all',homepage:'yes'}).length,1);
+  assert.equal(filterAdvanced(data,{kind:'all',license:'no',sort:'size'})[0].name,'beta');
+  const parsed=JSON.parse(exportReposJson({login:'octocat',public_repos:3,followers:1,following:2,html_url:'https://github.com/octocat'},data));
+  assert.equal(parsed.repositories.length,3); assert.equal(parsed.profile.login,'octocat');
+  assert.match(profileSummary({login:'octocat',public_repos:3,followers:1},data),/2 original loaded/);
+  const rate=await loadRateLimit({fetcher:async()=>json({resources:{core:{limit:60,remaining:42,reset:123}}})});
+  assert.deepEqual(rate,{limit:60,remaining:42,reset:123});
 });

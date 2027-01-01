@@ -8,6 +8,7 @@
   <title>GitHub Explorer — Alby</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="manifest" href="./manifest.webmanifest">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
@@ -20,6 +21,7 @@
         <input id="username" name="username" placeholder="Search username" value="ALBINPRAVEEN" autocomplete="off" required maxlength="39">
         <button class="search-button" aria-label="Search GitHub profile" type="submit">→</button>
       </form>
+      <div id="recent-profiles" class="recent-profiles" hidden></div>
       <div id="profile" class="profile" hidden>
         <img class="avatar" id="avatar" alt="" width="132" height="132" referrerpolicy="no-referrer">
         <h1 id="name"></h1>
@@ -35,7 +37,7 @@
         <div><span>Following</span><strong id="following"></strong></div>
         <div><span>Original repositories loaded</span><strong id="own"></strong></div>
       </div>
-      <footer class="side-footer">Public GitHub data · No sign-in required<br><a href="https://albinpraveen.com/" target="_blank" rel="noopener noreferrer">Albin Praveen</a></footer>
+      <footer class="side-footer">Public GitHub data · No sign-in required<br><button type="button" id="rate-limit" class="rate-button">Check API limit</button> <span id="rate-result"></span><br><a href="https://albinpraveen.com/" target="_blank" rel="noopener noreferrer">Albin Praveen</a></footer>
     </aside>
     <main>
       <header class="top">
@@ -48,7 +50,7 @@
       <div class="notice" id="status" role="status" aria-live="polite">Loading GitHub profile…</div>
       <div class="error notice" id="error" role="alert" hidden><span id="error-text"></span> <button id="retry" type="button">Retry</button></div>
       <div id="dashboard" hidden>
-        <section class="profile-banner" id="overview"><div><p class="banner-kicker">PUBLIC GITHUB PROFILE</p><h2 id="banner-name"></h2><p id="banner-text"></p></div><div class="banner-actions"><button id="compare-open" class="small-button" type="button">Compare profiles</button><button id="export-repos" class="small-button" type="button">Export CSV ↓</button></div></section>
+        <section class="profile-banner" id="overview"><div><p class="banner-kicker">PUBLIC GITHUB PROFILE</p><h2 id="banner-name"></h2><p id="banner-text"></p></div><div class="banner-actions"><button id="compare-open" class="small-button" type="button">Compare profiles</button><button id="export-repos" class="small-button" type="button">Export CSV ↓</button><button id="export-json" class="small-button" type="button">Export JSON ↓</button><button id="copy-summary" class="small-button" type="button">Copy summary</button></div></section>
         <section class="metrics" id="metrics" aria-label="Profile statistics"></section>
         <div class="section-heading" id="insights"><h2>Repository insights</h2><span>Original repositories</span></div>
         <div class="insights">
@@ -61,8 +63,12 @@
             <div class="activity-grid" id="activity"></div>
           </section>
         </div>
+        <div class="insights extra-insights">
+          <section class="panel"><h3>Top repositories</h3><p class="desc">Most-starred original repositories loaded</p><div id="top-repos"></div></section>
+          <section class="panel"><h3>Topics &amp; repository health</h3><p class="desc">Click a topic to filter repositories</p><div id="topics" class="topic-list"></div><div class="activity-grid" id="health"></div></section>
+        </div>
         <section class="panel pulse-panel"><div class="pulse-header"><div><h3>Repository pulse</h3><p class="desc">Latest push dates of loaded public repositories · last 90 UTC days (not a contribution calendar)</p></div><div class="pulse-summary"><strong id="pulse-total">0</strong><small>repos pushed</small></div></div><div class="pulse-grid" id="pulse" role="group" aria-label="Repository push dates. Use arrow keys to move between dates."></div><div class="pulse-footer"><span>90 days ago</span><span>Today</span></div><div class="pulse-key"><span id="pulse-detail" aria-live="polite">Select a day to see its details</span><span>0</span><i class="pulse-cell" data-level="0"></i><i class="pulse-cell" data-level="1"></i><i class="pulse-cell" data-level="2"></i><i class="pulse-cell" data-level="3"></i><i class="pulse-cell" data-level="4"></i><span>4+</span></div></section>
-        <section class="panel events-panel"><div class="pulse-header"><div><h3>Recent public activity</h3><p class="desc">Public events provided by GitHub; private activity is not included.</p></div><button class="small-button" id="load-events" type="button">Load activity</button></div><div id="events" aria-live="polite"></div></section>
+        <section class="panel events-panel"><div class="pulse-header"><div><h3>Recent public activity</h3><p class="desc">Public events provided by GitHub; private activity is not included.</p></div><span class="event-tools"><label class="sr-only" for="event-filter">Activity type</label><select id="event-filter" class="control"><option value="all">All activity</option></select> <button class="small-button" id="load-events" type="button">Load activity</button></span></div><div id="events" aria-live="polite"></div><button type="button" id="events-more" class="more" hidden>Show more activity</button></section>
         <div class="section-heading repo-heading" id="repository-section">
           <h2>Repositories</h2>
           <div class="controls">
@@ -71,10 +77,10 @@
             <label class="sr-only" for="repo-type">Repository type</label>
             <select id="repo-type" class="control"><option value="original">Original</option><option value="all">All repos</option><option value="forks">Forks</option></select>
             <label class="sr-only" for="repo-sort">Sort repositories</label>
-            <select id="repo-sort" class="control"><option value="updated">Updated</option><option value="stars">Most stars</option><option value="forks">Most forks</option><option value="name">Name A–Z</option><option value="pushed">Latest push</option><option value="issues">Open issues &amp; PRs</option></select>
+            <select id="repo-sort" class="control"><option value="updated">Updated</option><option value="stars">Most stars</option><option value="forks">Most forks</option><option value="name">Name A–Z</option><option value="pushed">Latest push</option><option value="issues">Open issues &amp; PRs</option><option value="size">Largest size</option><option value="watchers">Most watchers</option><option value="created">Newest created</option></select>
           </div>
         </div>
-        <div class="advanced-controls"><label>Language <select id="language-filter" aria-label="Language" class="control"><option value="all">All languages</option></select></label><label>Status <select id="status-filter" aria-label="Repository status" class="control"><option value="all">All statuses</option><option value="active">Not archived</option><option value="archived">Archived</option></select></label><label class="saved-filter"><input id="saved-filter" type="checkbox"> Saved only</label><button type="button" id="clear-filters" class="small-button">Clear filters</button></div>
+        <div class="advanced-controls"><label>Language <select id="language-filter" aria-label="Language" class="control"><option value="all">All languages</option></select></label><label>Status <select id="status-filter" aria-label="Repository status" class="control"><option value="all">All statuses</option><option value="active">Not archived</option><option value="archived">Archived</option></select></label><label>Topic <select id="topic-filter" aria-label="Topic" class="control"><option value="all">All topics</option></select></label><label>Homepage <select id="homepage-filter" aria-label="Homepage" class="control"><option value="all">Any</option><option value="yes">Has homepage</option><option value="no">No homepage</option></select></label><label>License <select id="license-filter" aria-label="License" class="control"><option value="all">Any</option><option value="yes">Has license</option><option value="no">No license</option></select></label><label class="saved-filter"><input id="saved-filter" type="checkbox"> Saved only</label><button type="button" id="clear-filters" class="small-button">Clear filters</button></div>
         <p class="result-count" id="repo-count" aria-live="polite"></p>
         <div class="repo-grid" id="repos"></div>
         <button type="button" id="show-more" class="more" hidden>Show more repositories</button>
